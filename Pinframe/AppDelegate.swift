@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Permissions.noteIfAlreadyGranted()
+        Permissions.requestIfRelaunched()
         let notifier = Notifier()
         screenshot = ScreenshotController(notifier: notifier)
         statusItem = StatusItemController(
