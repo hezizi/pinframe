@@ -1,0 +1,1774 @@
+From 6e63baaedf03bce1b1aa279835f7181e12f5f134 Mon Sep 17 00:00:00 2001
+From: yuci <yucihent@gmail.com>
+Date: Thu, 10 Dec 2026 14:10:05 +0800
+Subject: [PATCH 01/11] =?UTF-8?q?=E6=B7=BB=E5=8A=A0=E6=88=AA=E5=9B=BE?=
+ =?UTF-8?q?=E8=B4=B4=E5=9B=BE=E7=9A=84=E8=AE=BE=E8=AE=A1=E6=96=87=E6=A1=A3?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../specs/2026-12-10-screenshot-pin-design.md | 122 ++++++++++++++++++
+ 1 file changed, 122 insertions(+)
+ create mode 100644 docs/superpowers/specs/2026-12-10-screenshot-pin-design.md
+
+diff --git a/docs/superpowers/specs/2026-12-10-screenshot-pin-design.md b/docs/superpowers/specs/2026-12-10-screenshot-pin-design.md
+new file mode 100644
+index 0000000..f7f762f
+--- /dev/null
++++ b/docs/superpowers/specs/2026-12-10-screenshot-pin-design.md
+@@ -0,0 +1,122 @@
++# 声影 截图贴图 设计文档
++
++- 日期：2026-12-10
++- 状态：待确认
++- 版本：1.1.0
++
++## 1. 要做什么，为什么
++
++在声影里加一个「截图贴图」功能：按 PrtSc，框选屏幕上的一块，截下来变成一张浮在普通窗口之上的小图（贴图），固定在屏幕上。用户可以缩放、拖动它，右键可以保存或删除。
++
++声影原来只负责录屏。截图和录屏用的是同一套框选界面，也是同一个屏幕录制权限，放在同一个菜单栏工具里，不用再装一个截图软件。
++
++## 2. 目标、不做的、做了也算失败的
++
++### 目标
++
++1. 全局快捷键 **PrtSc**（Mac 上是 F13），菜单里加一项「截图贴图…」，按 PrtSc 和点这个菜单项效果一样。
++2. 按下 PrtSc 的那一刻先拍下所有屏幕，然后在**定格的画面**上框选。所以弹出菜单、悬停提示、视频画面都能截到。
++3. 框选操作和录屏一样：拖框、拖四个角调大小、在框里拖动整体移动、点一下不拖就选中整块屏幕。
++4. 确认后，选区变成一张贴图，出现在截图原来的位置，大小和原来一样，清晰度不降（Retina 屏上保留 2 倍像素）。
++5. 贴图可以用鼠标拖动，用滚轮或触控板捏合缩放。
++6. 在贴图上点右键，弹出「保存」和「删除」：
++   - 保存：按原始像素存成 PNG，放在 `~/Movies/声影/`，和视频放在一起。
++   - 删除：关掉这张贴图。
++7. 可以同时贴多张。
++
++### 不做
++
++- 调整透明度、鼠标点击穿透贴图。
++- 复制到剪贴板、标注、画箭头、打码、OCR。
++- 快捷键自定义。
++- 退出后保留贴图、下次启动恢复。
++- 「关闭所有贴图」这类批量操作。
++- 截图历史。
++
++### 做了也算失败的情况
++
++- 截出来的图比屏幕上看到的糊，或者位置偏了一两个像素。
++- 框选时看到的画面和最后截到的不一样。
++- 声影自己的界面被截进去：录制红框、点击圆圈、框选遮罩。
++- 截图影响正在进行的录制，比如录制中断，或者状态错乱。
++- 贴图挡住操作以后关不掉。
++
++## 3. 约束
++
++- 沿用现有技术：AppKit、ScreenCaptureKit、Carbon 全局热键，macOS 27，Apple Silicon，不引入第三方依赖。
++- 截图用现有的「屏幕录制」权限，没有权限时走现有的 `Permissions.presentScreenRecordingPrompt()`。
++- 不依赖界面的逻辑放进 `EchoframeCore`，并且要有单元测试。和现有代码的分工保持一致。
++
++### 关于快捷键 PrtSc（F13）
++
++- 快捷键是外接 PC 键盘上的 **PrtSc（Print Screen）** 键，一个键就能按。PC 键盘接到 Mac 上时，这个键发出的是 **F13**，声影注册的就是不带修饰键的 F13（`kVK_F13`）。
++- 为什么不用 F2：VS Code、Cursor、Zed 都用 F2 做「重命名符号」，而且 Mac 自带键盘上要按 fn+F2。F1～F12 都被 VS Code 默认占用了。两个键的组合（⌘、⌥、⌃ 加字母）不是被应用占了，就是会影响打字或终端里的行编辑。本机装的应用和系统默认都不用 F13。
++- Mac 自带键盘上没有 PrtSc，也没有 F13。用笔记本键盘时，从菜单栏图标里点「截图贴图…」。
++- 注册失败时（被别的应用占用），和 ⌥⌘R 一样发一条通知，提示可以从菜单开始截图。
++
++## 4. 做法
++
++### 4.1 考虑过的方案
++
++| 方案 | 优点 | 缺点 | 结论 |
++|---|---|---|---|
++| **先拍下屏幕，在定格画面上框选** | 截到的就是按键那一刻的样子，菜单和悬停提示都能截到；框选时看到什么，截出来就是什么 | 框选界面出来会慢 0.1 秒左右；多屏时要在内存里多放几张整屏图 | **采用**（用户选定） |
++| 先在实时画面上框选，确认后再截 | 改动最小 | 框选界面会抢焦点，菜单和悬停提示会消失；画面一直在变，截到的不一定是框选时看到的那一帧 | 不用 |
++| 调用系统自带的 `screencapture -i`，再把结果贴出来 | 框选代码一行不用写 | 框选界面和录屏不一样，按钮和快捷键都没法统一 | 不用 |
++
++### 4.2 截图流程
++
++1. 按 PrtSc（或点菜单项）。
++   - 没有权限：弹权限提示，流程结束。
++   - 当前已经有框选界面（录屏框选或截图框选）：截图框选中再按 PrtSc 就是取消；录屏框选中按 PrtSc 不响应；截图框选中按 ⌥⌘R 也不响应。
++   - 录制中可以截图，不影响录制。
++2. 用 `SCScreenshotManager` 并行拍下每块屏幕，按屏幕实际像素拍，不带鼠标指针。拍的时候排除声影自己的窗口（录制红框、点击圆圈），但保留已经贴着的贴图，因为它们是用户正在看的内容。具体做法是 `SCContentFilter(display:excludingApplications:exceptingWindows:)`：排除声影这个应用，例外放行贴图窗口。
++3. 每块屏幕盖一层遮罩，遮罩底下画刚拍下的整屏图，然后跟录屏一样压暗，选区里恢复原来的亮度。
++   - 左上角的尺寸标签显示截图的实际像素，也就是点数乘以缩放倍数，不受视频那套取偶数、4096 上限的限制。
++   - 按钮是「取消 Esc」和「贴图 ↩」。
++   - 最小选区沿用 32×32 点。
++4. 按回车或点「贴图」：从这块屏幕的整屏图里按像素裁出选区，遮罩关闭，焦点还给原来的应用，在选区原来的位置出现贴图。
++5. 按 Esc、点「取消」或者再按一次 PrtSc：关闭遮罩，不留任何东西。
++6. 拍屏失败（比如屏幕刚好被拔掉）时，通知「声影 · 无法截图」并附上原因。
++
++### 4.3 贴图窗口
++
++- 无边框，带系统阴影，一眼看得出是浮起来的。层级在普通窗口之上（`.floating`），切换桌面和全屏应用时都跟着走。
++- 初始大小等于选区的点数，图片按原始像素绘制，Retina 屏上不会糊。拖到别的屏幕上，按那块屏幕的缩放倍数显示，大小（点数）不变。
++- **拖动**：在图上任意位置按住鼠标拖动。
++- **缩放**：用滚轮（每格大约 10%）或触控板捏合，以鼠标所在的点为中心缩放。范围是原始大小的 10%～500%，宽和高都不小于 16 点。缩放时在图中央显示百分比，大约 1 秒后淡出。
++- **右键菜单**：
++  - 「保存」：按原始像素存成 PNG。PNG 里写入 DPI（72 × 缩放倍数），用「预览」打开时大小和屏幕上一致。文件名沿用 `RecordingNaming`，比如 `Echoframe-20261210-153012.png`，重名时加 -2、-3。存好后通知「声影 · 截图已保存」，正文是文件名，点通知在访达里选中这个文件。同一张贴图可以存多次，每次都是一个新文件。保存后贴图不会关掉。保存失败时通知「声影 · 截图保存失败」并附上原因。
++  - 「删除」：关掉这张贴图，不弹确认框。
++- 截图不检查磁盘剩余空间是否达到 1 GB，那个门槛是给录像用的。
++- 贴图只在内存里，退出声影就没了。
++
++### 4.4 代码结构
++
++**EchoframeCore（要有测试）**
++
++- `Screenshot/ScreenshotGeometry`：
++  - 根据显示器内的选区（点）和缩放倍数，算出要从整屏图里裁的像素矩形，并且限制在图片范围内。
++  - 尺寸标签显示的像素尺寸。
++- `Screenshot/PinZoom`：给定当前窗口 frame、鼠标位置和缩放系数，算出新的 frame。新 frame 以鼠标所在点为中心，夹在 10%～500% 和最小 16 点之间。
++- `OutcomeMessages`：加上「已保存」「保存失败」「无法截图」「PrtSc 被占用」这几条文案。现有的 `hotKeyUnavailable` 改成能指明是哪个快捷键。
++
++**App**
++
++- `System/HotKey`：改成可以传入键码、修饰键和 ID。⌥⌘R 和 PrtSc 各注册一个。
++  - 注意：Carbon 的事件处理器会收到所有热键事件，处理器里要用 `GetEventParameter` 读出 `EventHotKeyID`，只响应自己的那个，否则按 PrtSc 也会触发录屏。
++- `Selection/SelectionView`、`SelectionOverlayController`：增加可配置项，包括确认按钮文字、尺寸标签怎么算、每块屏幕的底图（定格画面）。录屏时这些都用默认值，表现和现在一样。
++- `Screenshot/ScreenshotController`（新增）：负责拍屏、显示遮罩、裁图、创建贴图。它不进录屏状态机 `RecorderStateMachine`，两者只通过「当前有没有框选界面」互相避让。
++- `Screenshot/PinWindow`（新增）：贴图窗口，负责拖动、缩放、右键菜单和保存。
++- `MenuBar/StatusItemController`：在「开始录制…」下面加一项「截图贴图…」，快捷键显示 F13。
++
++**文档**
++
++- README：开头的定位改成「录屏 + 截图贴图」；新增一节「截图贴图」；菜单表里加上这一项；写明快捷键是外接键盘的 PrtSc（F13），Mac 自带键盘上没有，要从菜单截图。
++- 版本号改成 1.1.0，`CURRENT_PROJECT_VERSION` 改成 2，单独作为最后一个提交。
++
++## 5. 留给实现时决定的
++
++- 贴图阴影和百分比提示的具体样式。
++- 滚轮每格的缩放幅度：大致 10%，触控板的精细滚动按比例换算。
++- 多块屏幕时，拍屏是否要在遮罩出现前全部完成。倾向全部完成后再一起显示，保证每块屏幕都是同一时刻的画面。
+-- 
+2.56.1
+
+
+From c3b15a1c888d669e7a5da89be3f2bd594df0d17a Mon Sep 17 00:00:00 2001
+From: yuci <yucihent@gmail.com>
+Date: Thu, 10 Dec 2026 14:11:56 +0800
+Subject: [PATCH 02/11] =?UTF-8?q?=E6=B7=BB=E5=8A=A0=E6=88=AA=E5=9B=BE?=
+ =?UTF-8?q?=E8=B4=B4=E5=9B=BE=E7=9A=84=E5=AE=9E=E7=8E=B0=E8=AE=A1=E5=88=92?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../plans/2026-12-10-screenshot-pin.md        | 254 ++++++++++++++++++
+ 1 file changed, 254 insertions(+)
+ create mode 100644 docs/superpowers/plans/2026-12-10-screenshot-pin.md
+
+diff --git a/docs/superpowers/plans/2026-12-10-screenshot-pin.md b/docs/superpowers/plans/2026-12-10-screenshot-pin.md
+new file mode 100644
+index 0000000..ffcd9d7
+--- /dev/null
++++ b/docs/superpowers/plans/2026-12-10-screenshot-pin.md
+@@ -0,0 +1,254 @@
++# 截图贴图 Implementation Plan
++
++> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
++
++**Goal:** 按 PrtSc（F13）或点菜单项，在定格的屏幕画面上框选，把选区变成一张可拖动、可缩放、右键可保存/删除的贴图。
++
++**Architecture:** 不依赖界面的计算（裁图像素矩形、缩放后的窗口 frame、PNG 写入、通知文案）放进 `EchoframeCore` 并写测试。App 里新增 `ScreenshotController`（拍屏 → 复用框选遮罩 → 裁图 → 建贴图）和 `PinWindow`；它不进 `RecorderStateMachine`，和录屏只通过「当前有没有框选界面」互相避让。`HotKey` 改成按 ID 分发，注册 ⌥⌘R 和 F13 两个。
++
++**Tech Stack:** Swift 5 模式、AppKit、ScreenCaptureKit（`SCScreenshotManager`）、ImageIO、Carbon 热键、Swift Testing。macOS 27。
++
++**Spec:** `docs/superpowers/specs/2026-12-10-screenshot-pin-design.md`
++
++## Global Constraints
++
++- 快捷键：不带修饰键的 F13（`kVK_F13`，外接 PC 键盘的 PrtSc）。菜单项「截图贴图…」，keyEquivalent 显示 F13。
++- 拍屏按屏幕实际像素、不带鼠标指针；排除声影自己的窗口，但例外放行已有贴图窗口。
++- 框选按钮：「取消 Esc」「贴图 ↩」；尺寸标签显示 `点数 × scale` 的实际像素（不取偶、无 4096 上限）；最小选区沿用 32×32 点。
++- 贴图层级 `.floating`，出现在所有桌面空间和全屏应用上；初始位置和大小等于选区。
++- 缩放：以鼠标所在点为中心；范围是原始大小的 10%～500%，宽和高都不小于 16 点；缩放时在图中央显示百分比，约 1 秒后淡出。
++- 右键菜单只有「保存」「删除」。保存：原始像素 PNG，DPI = 72 × scale，存到 `~/Movies/声影/`，文件名 `RecordingNaming.baseName(...)` + `.png`，重名加 -2、-3；保存后贴图不关。删除：直接关闭，不确认。
++- 通知文案（逐字）：
++  - 保存成功：标题 `声影 · 截图已保存`，正文为文件名，点通知在访达里选中文件。
++  - 保存失败：标题 `声影 · 截图保存失败`，正文为错误原因。
++  - 拍屏失败：标题 `声影 · 无法截图`，正文为错误原因。
++  - 快捷键被占：标题 `声影 · 快捷键 PrtSc（F13）被占用`，正文 `可以从菜单栏图标截图贴图。`
++- 互相避让：截图框选中再按 F13 就是取消；录屏框选中按 F13 不响应；截图拍屏或框选中按 ⌥⌘R 不响应。录制中可以截图。
++- 截图不检查磁盘剩余空间是否达到 1 GB。
++- 没有权限时调用 `Permissions.presentScreenRecordingPrompt()`。
++- 不引入第三方依赖。提交按功能拆分，标题和正文之间空一行，结尾加 `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`。
++
++## Review Focus
++
++1. **Retina 屏和 1 倍外接屏混用**：在两种屏幕上截的图，像素和位置都要对。→ Task 1 加 scale = 1 的裁图测试。
++2. **选区贴着屏幕边缘**：裁图矩形不能超出整屏图的范围。→ Task 1 加夹紧测试。
++3. **小贴图缩到最小、大贴图放到最大**：大小停在上下限上，鼠标所在点不能漂。→ Task 2 加测试。
++4. **保存时 `~/Movies/声影/` 还不存在**（比如从没录过视频）：要自动建好文件夹，保存成功。→ Task 3 加测试。
++5. **连按两次 PrtSc，或者拍屏还没结束就按**：不能出现两层遮罩。→ Task 6 手动验收清单加上这一项。
++
++---
++
++### Task 1: 截图裁剪几何
++
++**Files:**
++- Create: `Packages/EchoframeCore/Sources/EchoframeCore/Screenshot/ScreenshotGeometry.swift`
++- Test: `Packages/EchoframeCore/Tests/EchoframeCoreTests/ScreenshotGeometryTests.swift`
++
++**Interfaces:**
++- Produces:
++  - `public enum ScreenshotGeometry`
++  - `static func pixelSize(for rect: CGRect, scale: CGFloat) -> (width: Int, height: Int)`：`rect.size × scale` 四舍五入。
++  - `static func cropRect(for rectInDisplay: CGRect, scale: CGFloat, imageSize: CGSize) -> CGRect`：整屏图里的像素矩形（原点左上），四条边各自四舍五入，并夹在 `(0,0,imageSize)` 内。
++
++- [ ] **Step 1: 写测试**
++
++```swift
++@Test func screenshotPixelSizeIsNotEvenedOrCapped() {
++    #expect(ScreenshotGeometry.pixelSize(for: CGRect(x: 0, y: 0, width: 100.5, height: 33), scale: 2) == (201, 66))
++    #expect(ScreenshotGeometry.pixelSize(for: CGRect(x: 0, y: 0, width: 3000, height: 2000), scale: 2) == (6000, 4000))
++}
++@Test func cropRectOnRetina() {
++    #expect(ScreenshotGeometry.cropRect(for: CGRect(x: 10.5, y: 20, width: 100, height: 50), scale: 2,
++                                        imageSize: CGSize(width: 3024, height: 1964))
++            == CGRect(x: 21, y: 40, width: 200, height: 100))
++}
++@Test func cropRectOnNonRetina() {
++    #expect(ScreenshotGeometry.cropRect(for: CGRect(x: 10, y: 20, width: 100, height: 50), scale: 1,
++                                        imageSize: CGSize(width: 1920, height: 1080))
++            == CGRect(x: 10, y: 20, width: 100, height: 50))
++}
++@Test func cropRectClampedToImage() {
++    // 选区贴着右下角，图片比点数×scale 小 1 像素时也不越界。
++    #expect(ScreenshotGeometry.cropRect(for: CGRect(x: 1412, y: 882, width: 100, height: 100), scale: 2,
++                                        imageSize: CGSize(width: 3023, height: 1963))
++            == CGRect(x: 2824, y: 1764, width: 199, height: 199))
++}
++```
++
++- [ ] **Step 2:** 运行 `scripts/test.sh --filter ScreenshotGeometry`。预期：编译失败（`ScreenshotGeometry` 未定义）。
++- [ ] **Step 3:** 实现 `ScreenshotGeometry`。
++- [ ] **Step 4:** 运行 `scripts/test.sh`。预期：全部通过。
++- [ ] **Step 5:** 提交「添加截图裁剪的像素换算」。
++
++### Task 2: 贴图缩放计算
++
++**Files:**
++- Create: `Packages/EchoframeCore/Sources/EchoframeCore/Screenshot/PinZoom.swift`
++- Test: `Packages/EchoframeCore/Tests/EchoframeCoreTests/PinZoomTests.swift`
++
++**Interfaces:**
++- Produces:
++  - `public enum PinZoom`
++  - `static let minScale: CGFloat = 0.1`、`static let maxScale: CGFloat = 5`、`static let minSide: CGFloat = 16`
++  - `static func zoomedFrame(current: CGRect, originalSize: CGSize, anchor: CGPoint, factor: CGFloat) -> CGRect`：新的倍数为 `current.width / originalSize.width * factor`，夹在 `[max(minScale, minSide / min(originalSize.width, originalSize.height)), maxScale]` 之间。新尺寸等于 `originalSize × 倍数`；`anchor`（全局坐标）在窗口里的相对位置保持不变。
++  - `static func scrollFactor(deltaY: CGFloat, precise: Bool) -> CGFloat`：返回 `pow(1.1, precise ? deltaY / 10 : deltaY)`，滚轮向上（deltaY > 0）放大。
++  - `static func percentText(scale: CGFloat) -> String`：四舍五入到整数，比如 `"150%"`。
++
++- [ ] **Step 1: 写测试**
++
++```swift
++private let original = CGSize(width: 200, height: 100)
++@Test func zoomKeepsAnchorFixed() {
++    let f = PinZoom.zoomedFrame(current: CGRect(x: 100, y: 100, width: 200, height: 100), originalSize: original,
++                                anchor: CGPoint(x: 150, y: 125), factor: 2)
++    #expect(f == CGRect(x: 50, y: 75, width: 400, height: 200))
++}
++@Test func zoomStopsAtMax() {
++    let f = PinZoom.zoomedFrame(current: CGRect(x: 0, y: 0, width: 800, height: 400), originalSize: original,
++                                anchor: .zero, factor: 10)
++    #expect(f.size == CGSize(width: 1000, height: 500))
++}
++@Test func zoomStopsAtTenPercent() {
++    let big = CGSize(width: 2000, height: 1000)
++    let f = PinZoom.zoomedFrame(current: CGRect(origin: .zero, size: big), originalSize: big, anchor: .zero, factor: 0.001)
++    #expect(f.size == CGSize(width: 200, height: 100))
++}
++@Test func zoomStopsAtMinimumSide() {
++    // 32×64 的贴图：10% 会小于 16 点，最小只能到 50%。
++    let small = CGSize(width: 32, height: 64)
++    let f = PinZoom.zoomedFrame(current: CGRect(origin: .zero, size: small), originalSize: small, anchor: .zero, factor: 0.01)
++    #expect(f.size == CGSize(width: 16, height: 32))
++}
++@Test func scrollFactorDirectionAndPrecision() {
++    #expect(PinZoom.scrollFactor(deltaY: 1, precise: false) > 1)
++    #expect(PinZoom.scrollFactor(deltaY: -1, precise: false) < 1)
++    #expect(abs(PinZoom.scrollFactor(deltaY: 10, precise: true) - 1.1) < 1e-9)
++}
++@Test func percentText() {
++    #expect(PinZoom.percentText(scale: 1.5) == "150%")
++    #expect(PinZoom.percentText(scale: 0.104) == "10%")
++}
++```
++
++- [ ] **Step 2:** 运行 `scripts/test.sh --filter PinZoom`。预期：编译失败。
++- [ ] **Step 3:** 实现 `PinZoom`。
++- [ ] **Step 4:** 运行 `scripts/test.sh`。预期：全部通过。
++- [ ] **Step 5:** 提交「添加贴图缩放计算」。
++
++### Task 3: PNG 保存和截图通知文案
++
++**Files:**
++- Create: `Packages/EchoframeCore/Sources/EchoframeCore/Screenshot/PNGWriter.swift`
++- Modify: `Packages/EchoframeCore/Sources/EchoframeCore/Output/OutcomeMessages.swift`
++- Test: `Packages/EchoframeCore/Tests/EchoframeCoreTests/PNGWriterTests.swift`、`OutcomeMessagesTests.swift`
++
++**Interfaces:**
++- Produces:
++  - `public enum PNGWriter { static func write(_ image: CGImage, scale: CGFloat, to url: URL) throws }`：先创建父目录，再用 `CGImageDestination` 写 PNG，并设置 `kCGImagePropertyDPIWidth/Height = 72 * scale`。失败时抛出 `PNGWriter.WriteError`（`LocalizedError`，中文描述）。
++  - `public static func screenshotURL(in directory: URL, date: Date, timeZone: TimeZone, fileExists: (URL) -> Bool) -> URL`：放在 `RecordingNaming` 里，组合 `baseName` 和 `uniqueFileURL(pathExtension: "png")`。
++  - `OutcomeMessages.screenshotSaved(_ url: URL)`、`screenshotSaveFailed(_ detail: String)`、`screenshotFailed(_ detail: String)`、`static let screenshotHotKeyUnavailable`。文案见 Global Constraints。
++
++- [ ] **Step 1: 写测试**
++  - `writesPNGWithRetinaDPI`：用 `CGContext` 画一张 30×20 的图，写到临时目录下不存在的子目录 `a/b/x.png`。用 `CGImageSource` 读回，宽高是 30×20，DPIWidth 是 144。
++  - `screenshotURLAddsSuffixWhenTaken`：`fileExists` 对 `Echoframe-20261210-153012.png` 返回 true 时，得到 `Echoframe-20261210-153012-2.png`。
++  - `screenshotMessages`：四条文案的 title、body 和 revealURL 都和 Global Constraints 逐字一致。
++- [ ] **Step 2:** 运行 `scripts/test.sh`。预期：编译失败。
++- [ ] **Step 3:** 实现上述接口。
++- [ ] **Step 4:** 运行 `scripts/test.sh`。预期：全部通过。
++- [ ] **Step 5:** 提交「添加截图的 PNG 保存和通知文案」。
++
++### Task 4: 热键按 ID 分发，支持多个快捷键
++
++**Files:**
++- Modify: `Echoframe/System/HotKey.swift`、`Echoframe/AppDelegate.swift`
++
++**Interfaces:**
++- Produces: `HotKey.init?(keyCode: UInt32, modifiers: UInt32, id: UInt32, handler: @escaping () -> Void)`。
++
++- [ ] **Step 1:** 改写 `HotKey`。每个实例在自己的事件处理器里用 `GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, …)` 读出 `EventHotKeyID`，`signature` 是 `'ECFR'` 且 `id` 等于自己的 id 时才调用 handler 并返回 `noErr`，否则返回 `eventNotHandledErr`。只要有一步注册失败就返回 nil，并在返回前清理已经装好的处理器。
++- [ ] **Step 2:** `AppDelegate` 改用 `HotKey(keyCode: UInt32(kVK_ANSI_R), modifiers: UInt32(cmdKey | optionKey), id: 1)`，行为不变。
++- [ ] **Step 3:** 运行 `scripts/build.sh`。预期：构建成功。运行应用后按 ⌥⌘R 能出现录屏框选，按 Esc 能取消。
++- [ ] **Step 4:** 提交「热键按 ID 分发，为多个快捷键做准备」。
++
++### Task 5: 框选遮罩可配置（按钮文字、尺寸标签、定格底图）
++
++**Files:**
++- Modify: `Echoframe/Selection/SelectionView.swift`、`Echoframe/Selection/SelectionOverlayController.swift`
++
++**Interfaces:**
++- Produces:
++  - `struct SelectionStyle { var confirmTitle: String; var sizeText: (CGRect, CGFloat) -> String; static let recording; static let screenshot }`。`.recording` 的按钮是「● 开始 ↩」，尺寸用现有的 `pixelAligned` 加 `CaptureGeometry.outputPixelSize`；`.screenshot` 的按钮是「贴图 ↩」，尺寸用 `pixelAligned` 加 `ScreenshotGeometry.pixelSize`。
++  - `SelectionView.backgroundImage: CGImage?`：不为 nil 时先铺满整个视图绘制（注意 isFlipped），再画遮罩。
++  - `SelectionOverlayController.show(style: SelectionStyle = .recording, backgrounds: [UInt32: CGImage] = [:])`，key 是 displayID。
++  - `SelectionOverlayController.isShowing: Bool`。
++
++- [ ] **Step 1:** 实现上述改动。录屏调用保持 `show()`，表现和现在完全一样。
++- [ ] **Step 2:** 运行 `scripts/build.sh`。预期：构建成功。按 ⌥⌘R，框选界面和标签都和改动前一样。
++- [ ] **Step 3:** 提交「框选遮罩支持截图用的按钮、尺寸标签和定格底图」。
++
++### Task 6: 截图流程、贴图窗口和菜单
++
++**Files:**
++- Create: `Echoframe/Screenshot/ScreenshotController.swift`、`Echoframe/Screenshot/PinWindow.swift`
++- Modify: `Echoframe/AppDelegate.swift`、`Echoframe/RecorderController.swift`、`Echoframe/MenuBar/StatusItemController.swift`
++
++**Interfaces:**
++- Consumes：Task 1～5 的全部接口。
++- Produces：
++  - `RecorderController.isSelecting: Bool`（`machine.state == .selecting`）。
++  - `ScreenshotController.init(notifier: Notifier)`、`func toggle()`、`var isBusy: Bool`。拍屏中或框选中时 `isBusy` 为 true。
++  - `PinWindow.init(image: CGImage, scale: CGFloat, frame: CGRect, onSave: @escaping (PinWindow) -> Void, onClose: @escaping (PinWindow) -> Void)`，并提供 `image`、`scale` 两个属性。
++  - `StatusItemController.init(..., onScreenshot: @escaping () -> Void, ...)`。
++
++- [ ] **Step 1: PinWindow。**
++  - 窗口是无边框的 `NSPanel`（`.nonactivatingPanel`），`level = .floating`，`hasShadow = true`，`isMovableByWindowBackground = true`，`collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]`，`isReleasedWhenClosed = false`。
++  - 内容视图用高质量插值把图片铺满 bounds。
++  - 缩放：`scrollWheel` 用 `PinZoom.scrollFactor(deltaY: event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas)`，`magnify` 用 `1 + event.magnification`。两者都以 `NSEvent.mouseLocation` 为锚点调用 `PinZoom.zoomedFrame`，然后 `setFrame(_, display: true)`。
++  - 百分比标签：图中央的圆角黑底白字，内容来自 `PinZoom.percentText`，1 秒后淡出，期间每次缩放都重新计时。
++  - 右键：`menu(for:)` 返回只有「保存」「删除」两项的 `NSMenu`。
++- [ ] **Step 2: ScreenshotController。**
++  - 状态有 `idle`、`capturing`、`selecting(images: [UInt32: (CGImage, scale: CGFloat)])` 三种。
++  - `toggle()`：
++    - `selecting` 时取消。
++    - `capturing` 时忽略。
++    - `idle` 时：没有权限就调用 `Permissions.presentScreenRecordingPrompt()`；有权限就进入 `capturing`，用 `withThrowingTaskGroup` 并行对每块 `SCDisplay` 调用 `SCScreenshotManager.captureImage(contentFilter:configuration:)`。
++      - filter：`SCContentFilter(display:excludingApplications: 声影自己的 SCRunningApplication（processID == getpid()）, exceptingWindows: 当前所有贴图窗口对应的 SCWindow)`。
++      - config：宽高等于 `NSScreen.frame.size × backingScaleFactor`，`showsCursor = false`。
++      - 全部完成后进入 `selecting`，调用 `overlay.show(style: .screenshot, backgrounds:)`。
++      - 任何一块屏幕失败，就回到 `idle`，通知 `screenshotFailed(error.localizedDescription)`。
++  - 确认后：按 displayID 找到底图，用 `image.cropping(to: ScreenshotGeometry.cropRect(...))` 裁出选区，再用 `CaptureGeometry.globalRect(fromDisplayLocal:screenFrame:)` 算出 frame，新建 `PinWindow` 并 `orderFrontRegardless()`。controller 持有所有贴图，关闭时移除。
++  - 保存：调用 `RecordingNaming.screenshotURL` 和 `PNGWriter.write`，成功就通知 `screenshotSaved`，失败就通知 `screenshotSaveFailed`。
++- [ ] **Step 3: 接线。**
++  - `AppDelegate` 注册 `HotKey(keyCode: UInt32(kVK_F13), modifiers: 0, id: 2)`，注册失败时通知 `screenshotHotKeyUnavailable`。
++  - ⌥⌘R 的 handler 在 `screenshot.isBusy` 时直接返回。
++  - F13 和菜单的 handler 在 `controller.isSelecting` 时直接返回。
++  - 菜单在「开始录制…」下面加一项「截图贴图…」，`keyEquivalent = String(Character(UnicodeScalar(NSF13FunctionKey)!))`，没有修饰键。
++- [ ] **Step 4:** 运行 `scripts/build.sh`，再运行 `scripts/test.sh`。预期：都通过。
++- [ ] **Step 5: 手动验收。** 运行应用（PrtSc 可以用 `osascript -e 'tell application "System Events" to key code 105'` 模拟，或者从菜单点），逐项确认：
++  1. 打开一个菜单再按 PrtSc，定格画面里能看到这个菜单。
++  2. 框选后按回车，贴图出现在原来的位置，和背后的内容对齐，没有错位。
++  3. 能拖动贴图；滚轮和捏合都能缩放，缩放时有百分比提示，到 10% 或 500% 就停住。
++  4. 右键保存后，`~/Movies/声影/` 里出现 PNG，用「预览」打开时大小和屏幕上一致；通知点开能在访达里选中文件。
++  5. 右键删除后贴图消失。
++  6. 再截一张，已有贴图被截进去，录制红框不会被截进去（录制中测试）。
++  7. 连按两次 PrtSc，不会出现两层遮罩，第二次按下等于取消。
++  8. 录屏框选中按 PrtSc 不响应；截图框选中按 ⌥⌘R 不响应。
++- [ ] **Step 6:** 提交「添加截图贴图：PrtSc 截图，贴图可拖动、缩放、右键保存或删除」。
++
++### Task 7: README
++
++**Files:** Modify `README.md`
++
++- [ ] **Step 1:** 改以下几处：
++  - 开头一句话介绍改成「录屏 + 截图贴图」。
++  - 新增「截图贴图」一节，写快捷键 PrtSc（F13）、定格框选、拖动和缩放、右键保存或删除、保存位置和文件名。
++  - 菜单表里加上「截图贴图… F13」。
++  - 「已知限制」里写明 Mac 自带键盘上没有 PrtSc，要从菜单截图；贴图退出后不保留。
++  - 「录好的视频」一节提到截图也存在同一个文件夹。
++- [ ] **Step 2:** 提交「README 添加截图贴图说明」。
++
++### Task 8: 版本号
++
++- [ ] **Step 1:** 把 `Config/Base.xcconfig` 里的 `MARKETING_VERSION` 改成 `1.1.0`，`CURRENT_PROJECT_VERSION` 改成 `2`。
++- [ ] **Step 2:** 运行 `CONFIG=Release scripts/build.sh`。预期：构建成功。
++- [ ] **Step 3:** 提交「版本号定为 1.1.0」。
+-- 
+2.56.1
+
+
+From 2e2b11d5396a8c3ab87ddf277af170a481646b97 Mon Sep 17 00:00:00 2001
+From: yuci <yucihent@gmail.com>
+Date: Thu, 10 Dec 2026 14:14:38 +0800
+Subject: [PATCH 03/11] =?UTF-8?q?=E6=B7=BB=E5=8A=A0=E6=88=AA=E5=9B=BE?=
+ =?UTF-8?q?=E8=A3=81=E5=89=AA=E7=9A=84=E5=83=8F=E7=B4=A0=E6=8D=A2=E7=AE=97?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../Screenshot/ScreenshotGeometry.swift       | 17 ++++++++++++
+ .../ScreenshotGeometryTests.swift             | 27 +++++++++++++++++++
+ 2 files changed, 44 insertions(+)
+ create mode 100644 Packages/EchoframeCore/Sources/EchoframeCore/Screenshot/ScreenshotGeometry.swift
+ create mode 100644 Packages/EchoframeCore/Tests/EchoframeCoreTests/ScreenshotGeometryTests.swift
+
+diff --git a/Packages/EchoframeCore/Sources/EchoframeCore/Screenshot/ScreenshotGeometry.swift b/Packages/EchoframeCore/Sources/EchoframeCore/Screenshot/ScreenshotGeometry.swift
+new file mode 100644
+index 0000000..f6119fd
+--- /dev/null
++++ b/Packages/EchoframeCore/Sources/EchoframeCore/Screenshot/ScreenshotGeometry.swift
+@@ -0,0 +1,17 @@
++import CoreGraphics
++
++/// 截图的像素换算。和录像不同：不取偶数，也没有 H.264 的尺寸上限。
++public enum ScreenshotGeometry {
++    /// 选区（点）对应的截图像素尺寸，用在框选时的尺寸标签上。
++    public static func pixelSize(for rect: CGRect, scale: CGFloat) -> (width: Int, height: Int) {
++        (Int((rect.width * scale).rounded()), Int((rect.height * scale).rounded()))
++    }
++
++    /// 从整屏图里裁选区用的像素矩形（原点左上）。四条边各自取整，并限制在图片范围内。
++    public static func cropRect(for rectInDisplay: CGRect, scale: CGFloat, imageSize: CGSize) -> CGRect {
++        func px(_ v: CGFloat, _ limit: CGFloat) -> CGFloat { min(max((v * scale).rounded(), 0), limit) }
++        let minX = px(rectInDisplay.minX, imageSize.width), maxX = px(rectInDisplay.maxX, imageSize.width)
++        let minY = px(rectInDisplay.minY, imageSize.height), maxY = px(rectInDisplay.maxY, imageSize.height)
++        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
++    }
++}
+diff --git a/Packages/EchoframeCore/Tests/EchoframeCoreTests/ScreenshotGeometryTests.swift b/Packages/EchoframeCore/Tests/EchoframeCoreTests/ScreenshotGeometryTests.swift
+new file mode 100644
+index 0000000..64693e6
+--- /dev/null
++++ b/Packages/EchoframeCore/Tests/EchoframeCoreTests/ScreenshotGeometryTests.swift
+@@ -0,0 +1,27 @@
++import CoreGraphics
++import Testing
++@testable import EchoframeCore
++
++@Test func screenshotPixelSizeIsNotEvenedOrCapped() {
++    #expect(ScreenshotGeometry.pixelSize(for: CGRect(x: 0, y: 0, width: 100.5, height: 33), scale: 2) == (201, 66))
++    #expect(ScreenshotGeometry.pixelSize(for: CGRect(x: 0, y: 0, width: 3000, height: 2000), scale: 2) == (6000, 4000))
++}
++
++@Test func cropRectOnRetina() {
++    #expect(ScreenshotGeometry.cropRect(for: CGRect(x: 10.5, y: 20, width: 100, height: 50), scale: 2,
++                                        imageSize: CGSize(width: 3024, height: 1964))
++            == CGRect(x: 21, y: 40, width: 200, height: 100))
++}
++
++@Test func cropRectOnNonRetina() {
++    #expect(ScreenshotGeometry.cropRect(for: CGRect(x: 10, y: 20, width: 100, height: 50), scale: 1,
++                                        imageSize: CGSize(width: 1920, height: 1080))
++            == CGRect(x: 10, y: 20, width: 100, height: 50))
++}
++
++@Test func cropRectClampedToImage() {
++    // 选区贴着右下角，图片比点数×scale 小 1 像素时也不越界。
++    #expect(ScreenshotGeometry.cropRect(for: CGRect(x: 1412, y: 882, width: 100, height: 100), scale: 2,
++                                        imageSize: CGSize(width: 3023, height: 1963))
++            == CGRect(x: 2824, y: 1764, width: 199, height: 199))
++}
+-- 
+2.56.1
+
+
+From 44ee7063a7f0c2a11fe36b76b86b3b9555d22453 Mon Sep 17 00:00:00 2001
+From: yuci <yucihent@gmail.com>
+Date: Thu, 10 Dec 2026 14:15:34 +0800
+Subject: [PATCH 04/11] =?UTF-8?q?=E6=B7=BB=E5=8A=A0=E8=B4=B4=E5=9B=BE?=
+ =?UTF-8?q?=E7=BC=A9=E6=94=BE=E8=AE=A1=E7=AE=97?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../EchoframeCore/Screenshot/PinZoom.swift    | 30 ++++++++++++++
+ .../EchoframeCoreTests/PinZoomTests.swift     | 41 +++++++++++++++++++
+ 2 files changed, 71 insertions(+)
+ create mode 100644 Packages/EchoframeCore/Sources/EchoframeCore/Screenshot/PinZoom.swift
+ create mode 100644 Packages/EchoframeCore/Tests/EchoframeCoreTests/PinZoomTests.swift
+
+diff --git a/Packages/EchoframeCore/Sources/EchoframeCore/Screenshot/PinZoom.swift b/Packages/EchoframeCore/Sources/EchoframeCore/Screenshot/PinZoom.swift
+new file mode 100644
+index 0000000..39d4d6f
+--- /dev/null
++++ b/Packages/EchoframeCore/Sources/EchoframeCore/Screenshot/PinZoom.swift
+@@ -0,0 +1,30 @@
++import CoreGraphics
++import Foundation
++
++/// 贴图缩放：以鼠标所在点为中心，倍数相对截图原始大小（点）计算。
++public enum PinZoom {
++    public static let minScale: CGFloat = 0.1
++    public static let maxScale: CGFloat = 5
++    /// 缩小时宽、高都不小于这个点数，免得贴图小到找不到、点不中。
++    public static let minSide: CGFloat = 16
++
++    /// 缩放后的窗口 frame（全局坐标）。anchor 在窗口里的相对位置保持不变。
++    public static func zoomedFrame(current: CGRect, originalSize: CGSize, anchor: CGPoint, factor: CGFloat) -> CGRect {
++        let lowest = max(minScale, minSide / min(originalSize.width, originalSize.height))
++        let scale = min(max(current.width / originalSize.width * factor, lowest), maxScale)
++        let size = CGSize(width: originalSize.width * scale, height: originalSize.height * scale)
++        let rx = (anchor.x - current.minX) / current.width
++        let ry = (anchor.y - current.minY) / current.height
++        return CGRect(x: anchor.x - rx * size.width, y: anchor.y - ry * size.height,
++                      width: size.width, height: size.height)
++    }
++
++    /// 滚轮一格约 10%；触控板的精细滚动按 1/10 折算。向上（deltaY > 0）放大。
++    public static func scrollFactor(deltaY: CGFloat, precise: Bool) -> CGFloat {
++        pow(1.1, precise ? deltaY / 10 : deltaY)
++    }
++
++    public static func percentText(scale: CGFloat) -> String {
++        "\(Int((scale * 100).rounded()))%"
++    }
++}
+diff --git a/Packages/EchoframeCore/Tests/EchoframeCoreTests/PinZoomTests.swift b/Packages/EchoframeCore/Tests/EchoframeCoreTests/PinZoomTests.swift
+new file mode 100644
+index 0000000..1150908
+--- /dev/null
++++ b/Packages/EchoframeCore/Tests/EchoframeCoreTests/PinZoomTests.swift
+@@ -0,0 +1,41 @@
++import CoreGraphics
++import Testing
++@testable import EchoframeCore
++
++private let original = CGSize(width: 200, height: 100)
++
++@Test func zoomKeepsAnchorFixed() {
++    let f = PinZoom.zoomedFrame(current: CGRect(x: 100, y: 100, width: 200, height: 100), originalSize: original,
++                                anchor: CGPoint(x: 150, y: 125), factor: 2)
++    #expect(f == CGRect(x: 50, y: 75, width: 400, height: 200))
++}
++
++@Test func zoomStopsAtMax() {
++    let f = PinZoom.zoomedFrame(current: CGRect(x: 0, y: 0, width: 800, height: 400), originalSize: original,
++                                anchor: .zero, factor: 10)
++    #expect(f.size == CGSize(width: 1000, height: 500))
++}
++
++@Test func zoomStopsAtTenPercent() {
++    let big = CGSize(width: 2000, height: 1000)
++    let f = PinZoom.zoomedFrame(current: CGRect(origin: .zero, size: big), originalSize: big, anchor: .zero, factor: 0.001)
++    #expect(f.size == CGSize(width: 200, height: 100))
++}
++
++@Test func zoomStopsAtMinimumSide() {
++    // 32×64 的贴图：10% 会小于 16 点，最小只能到 50%。
++    let small = CGSize(width: 32, height: 64)
++    let f = PinZoom.zoomedFrame(current: CGRect(origin: .zero, size: small), originalSize: small, anchor: .zero, factor: 0.01)
++    #expect(f.size == CGSize(width: 16, height: 32))
++}
++
++@Test func scrollFactorDirectionAndPrecision() {
++    #expect(PinZoom.scrollFactor(deltaY: 1, precise: false) > 1)
++    #expect(PinZoom.scrollFactor(deltaY: -1, precise: false) < 1)
++    #expect(abs(PinZoom.scrollFactor(deltaY: 10, precise: true) - 1.1) < 1e-9)
++}
++
++@Test func zoomPercentText() {
++    #expect(PinZoom.percentText(scale: 1.5) == "150%")
++    #expect(PinZoom.percentText(scale: 0.104) == "10%")
++}
+-- 
+2.56.1
+
+
+From f1ba3458d2798ca8779ad650893b6e88a1734975 Mon Sep 17 00:00:00 2001
+From: yuci <yucihent@gmail.com>
+Date: Thu, 10 Dec 2026 14:16:35 +0800
+Subject: [PATCH 05/11] =?UTF-8?q?=E6=B7=BB=E5=8A=A0=E6=88=AA=E5=9B=BE?=
+ =?UTF-8?q?=E7=9A=84=20PNG=20=E4=BF=9D=E5=AD=98=E5=92=8C=E9=80=9A=E7=9F=A5?=
+ =?UTF-8?q?=E6=96=87=E6=A1=88?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../Output/OutcomeMessages.swift              | 17 ++++++
+ .../Output/RecordingNaming.swift              |  9 ++-
+ .../EchoframeCore/Screenshot/PNGWriter.swift  | 24 ++++++++
+ .../EchoframeCoreTests/PNGWriterTests.swift   | 61 +++++++++++++++++++
+ 4 files changed, 110 insertions(+), 1 deletion(-)
+ create mode 100644 Packages/EchoframeCore/Sources/EchoframeCore/Screenshot/PNGWriter.swift
+ create mode 100644 Packages/EchoframeCore/Tests/EchoframeCoreTests/PNGWriterTests.swift
+
+diff --git a/Packages/EchoframeCore/Sources/EchoframeCore/Output/OutcomeMessages.swift b/Packages/EchoframeCore/Sources/EchoframeCore/Output/OutcomeMessages.swift
+index 63c365e..00892ca 100644
+--- a/Packages/EchoframeCore/Sources/EchoframeCore/Output/OutcomeMessages.swift
++++ b/Packages/EchoframeCore/Sources/EchoframeCore/Output/OutcomeMessages.swift
+@@ -51,4 +51,21 @@ public enum OutcomeMessages {
+ 
+     public static let hotKeyUnavailable = OutcomeMessage(
+         title: "声影 · 快捷键 ⌥⌘R 被占用", body: "可以从菜单栏图标开始录制。", revealURL: nil)
++
++    // MARK: - 截图贴图
++
++    public static func screenshotSaved(_ url: URL) -> OutcomeMessage {
++        OutcomeMessage(title: "声影 · 截图已保存", body: url.lastPathComponent, revealURL: url)
++    }
++
++    public static func screenshotSaveFailed(_ detail: String) -> OutcomeMessage {
++        OutcomeMessage(title: "声影 · 截图保存失败", body: detail, revealURL: nil)
++    }
++
++    public static func screenshotFailed(_ detail: String) -> OutcomeMessage {
++        OutcomeMessage(title: "声影 · 无法截图", body: detail, revealURL: nil)
++    }
++
++    public static let screenshotHotKeyUnavailable = OutcomeMessage(
++        title: "声影 · 快捷键 PrtSc（F13）被占用", body: "可以从菜单栏图标截图贴图。", revealURL: nil)
+ }
+diff --git a/Packages/EchoframeCore/Sources/EchoframeCore/Output/RecordingNaming.swift b/Packages/EchoframeCore/Sources/EchoframeCore/Output/RecordingNaming.swift
+index 7c6fe52..f2a5cb3 100644
+--- a/Packages/EchoframeCore/Sources/EchoframeCore/Output/RecordingNaming.swift
++++ b/Packages/EchoframeCore/Sources/EchoframeCore/Output/RecordingNaming.swift
+@@ -1,6 +1,6 @@
+ import Foundation
+ 
+-/// 录像保存位置和文件名：~/Movies/声影/Echoframe-YYYYMMDD-HHmmss.mp4，重名加 -2、-3。
++/// 录像和截图的保存位置、文件名：~/Movies/声影/Echoframe-YYYYMMDD-HHmmss.mp4，重名加 -2、-3。
+ public enum RecordingNaming {
+     public static let folderName = "声影"
+ 
+@@ -26,4 +26,11 @@ public enum RecordingNaming {
+         }
+         return candidate
+     }
++
++    /// 截图保存位置：和录像同一个文件夹、同样的命名，扩展名 .png。
++    public static func screenshotURL(in directory: URL, date: Date, timeZone: TimeZone,
++                                     fileExists: (URL) -> Bool) -> URL {
++        uniqueFileURL(in: directory, baseName: baseName(for: date, timeZone: timeZone), pathExtension: "png",
++                      fileExists: fileExists)
++    }
+ }
+diff --git a/Packages/EchoframeCore/Sources/EchoframeCore/Screenshot/PNGWriter.swift b/Packages/EchoframeCore/Sources/EchoframeCore/Screenshot/PNGWriter.swift
+new file mode 100644
+index 0000000..58bcb57
+--- /dev/null
++++ b/Packages/EchoframeCore/Sources/EchoframeCore/Screenshot/PNGWriter.swift
+@@ -0,0 +1,24 @@
++import CoreGraphics
++import Foundation
++import ImageIO
++import UniformTypeIdentifiers
++
++/// 把截图按原始像素存成 PNG。DPI 写成 72 × scale，用「预览」打开时大小和屏幕上一致。
++public enum PNGWriter {
++    public struct WriteError: LocalizedError {
++        public let message: String
++        public var errorDescription: String? { message }
++    }
++
++    public static func write(_ image: CGImage, scale: CGFloat, to url: URL) throws {
++        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
++        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
++            throw WriteError(message: "无法创建文件 \(url.lastPathComponent)")
++        }
++        let dpi = 72 * scale
++        CGImageDestinationAddImage(dest, image, [kCGImagePropertyDPIWidth: dpi, kCGImagePropertyDPIHeight: dpi] as CFDictionary)
++        guard CGImageDestinationFinalize(dest) else {
++            throw WriteError(message: "写入 \(url.lastPathComponent) 失败")
++        }
++    }
++}
+diff --git a/Packages/EchoframeCore/Tests/EchoframeCoreTests/PNGWriterTests.swift b/Packages/EchoframeCore/Tests/EchoframeCoreTests/PNGWriterTests.swift
+new file mode 100644
+index 0000000..9eddc68
+--- /dev/null
++++ b/Packages/EchoframeCore/Tests/EchoframeCoreTests/PNGWriterTests.swift
+@@ -0,0 +1,61 @@
++import CoreGraphics
++import Foundation
++import ImageIO
++import Testing
++@testable import EchoframeCore
++
++private func sampleImage(width: Int, height: Int) -> CGImage {
++    let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
++                        space: CGColorSpace(name: CGColorSpace.sRGB)!,
++                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
++    ctx.setFillColor(CGColor(red: 1, green: 0.5, blue: 0, alpha: 1))
++    ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
++    return ctx.makeImage()!
++}
++
++@Test func writesPNGWithRetinaDPI() throws {
++    let dir = FileManager.default.temporaryDirectory.appending(path: "PNGWriterTests-\(UUID().uuidString)")
++    defer { try? FileManager.default.removeItem(at: dir) }
++    let url = dir.appending(path: "a/b/x.png")   // 父目录还不存在
++
++    try PNGWriter.write(sampleImage(width: 30, height: 20), scale: 2, to: url)
++
++    let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
++    #expect(CGImageSourceGetType(source) as String? == "public.png")
++    let props = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
++    #expect(props[kCGImagePropertyPixelWidth] as? Int == 30)
++    #expect(props[kCGImagePropertyPixelHeight] as? Int == 20)
++    #expect(props[kCGImagePropertyDPIWidth] as? Double == 144)
++    #expect(props[kCGImagePropertyDPIHeight] as? Double == 144)
++}
++
++@Test func writeFailsWithReadableError() {
++    // 父路径是一个普通文件，建不了目录。
++    let file = FileManager.default.temporaryDirectory.appending(path: "PNGWriterTests-\(UUID().uuidString)")
++    FileManager.default.createFile(atPath: file.path, contents: Data())
++    defer { try? FileManager.default.removeItem(at: file) }
++    #expect(throws: (any Error).self) {
++        try PNGWriter.write(sampleImage(width: 4, height: 4), scale: 1, to: file.appending(path: "x.png"))
++    }
++}
++
++@Test func screenshotURLAddsSuffixWhenTaken() {
++    let d = ISO8601DateFormatter().date(from: "2026-12-10T07:30:12Z")!
++    let dir = URL(filePath: "/Users/u/Movies/声影")
++    let url = RecordingNaming.screenshotURL(in: dir, date: d, timeZone: TimeZone(identifier: "Asia/Shanghai")!) {
++        $0.lastPathComponent == "Echoframe-20261210-153012.png"
++    }
++    #expect(url.path == "/Users/u/Movies/声影/Echoframe-20261210-153012-2.png")
++}
++
++@Test func screenshotMessages() {
++    let file = URL(filePath: "/Users/u/Movies/声影/Echoframe-20261210-153012.png")
++    #expect(OutcomeMessages.screenshotSaved(file)
++            == OutcomeMessage(title: "声影 · 截图已保存", body: "Echoframe-20261210-153012.png", revealURL: file))
++    #expect(OutcomeMessages.screenshotSaveFailed("x")
++            == OutcomeMessage(title: "声影 · 截图保存失败", body: "x", revealURL: nil))
++    #expect(OutcomeMessages.screenshotFailed("x")
++            == OutcomeMessage(title: "声影 · 无法截图", body: "x", revealURL: nil))
++    #expect(OutcomeMessages.screenshotHotKeyUnavailable
++            == OutcomeMessage(title: "声影 · 快捷键 PrtSc（F13）被占用", body: "可以从菜单栏图标截图贴图。", revealURL: nil))
++}
+-- 
+2.56.1
+
+
+From 3697b1bcf3ed3e23091d777aace4767370efb3f6 Mon Sep 17 00:00:00 2001
+From: yuci <yucihent@gmail.com>
+Date: Thu, 10 Dec 2026 14:17:20 +0800
+Subject: [PATCH 06/11] =?UTF-8?q?=E7=83=AD=E9=94=AE=E6=8C=89=20ID=20?=
+ =?UTF-8?q?=E5=88=86=E5=8F=91=EF=BC=8C=E4=B8=BA=E5=A4=9A=E4=B8=AA=E5=BF=AB?=
+ =?UTF-8?q?=E6=8D=B7=E9=94=AE=E5=81=9A=E5=87=86=E5=A4=87?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Carbon 会把所有热键事件交给每个处理器，处理器读出热键 ID，只响应自己的那个。
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ Echoframe/AppDelegate.swift   |  5 ++++-
+ Echoframe/System/HotKey.swift | 38 ++++++++++++++++++++++++++---------
+ 2 files changed, 32 insertions(+), 11 deletions(-)
+
+diff --git a/Echoframe/AppDelegate.swift b/Echoframe/AppDelegate.swift
+index 1023fbc..d27f00e 100644
+--- a/Echoframe/AppDelegate.swift
++++ b/Echoframe/AppDelegate.swift
+@@ -1,4 +1,5 @@
+ import AppKit
++import Carbon.HIToolbox
+ import EchoframeCore
+ 
+ @main
+@@ -25,7 +26,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
+             onMessage: { notifier.post($0) }
+         )
+         controller = RecorderController(statusItem: statusItem, notifier: notifier, preferences: preferences)
+-        hotKey = HotKey { [weak self] in self?.controller.toggle() }
++        hotKey = HotKey(keyCode: UInt32(kVK_ANSI_R), modifiers: UInt32(cmdKey | optionKey), id: 1) { [weak self] in
++            self?.controller.toggle()
++        }
+         if hotKey == nil {
+             notifier.post(OutcomeMessages.hotKeyUnavailable)
+         }
+diff --git a/Echoframe/System/HotKey.swift b/Echoframe/System/HotKey.swift
+index e7a6d21..223832d 100644
+--- a/Echoframe/System/HotKey.swift
++++ b/Echoframe/System/HotKey.swift
+@@ -1,29 +1,47 @@
+ import Carbon.HIToolbox
+ 
+-/// 全局快捷键 ⌥⌘R（Carbon 热键，不需要任何权限）。注册失败时 init 返回 nil。
++/// 全局快捷键（Carbon 热键，不需要任何权限）。注册失败时 init 返回 nil。
++///
++/// 每个实例在应用事件目标上装一个处理器，而 Carbon 会把所有热键事件交给每个处理器，
++/// 所以处理器要读出事件里的热键 ID，只响应自己的那个。
+ final class HotKey {
++    private static let signature = OSType(0x4543_4652) // 'ECFR'
++
++    private let id: UInt32
+     private let handler: () -> Void
+     private var hotKeyRef: EventHotKeyRef?
+     private var eventHandlerRef: EventHandlerRef?
+ 
+-    init?(handler: @escaping () -> Void) {
++    /// keyCode 用 kVK_* 常量，modifiers 用 cmdKey、optionKey 等的组合（0 表示不带修饰键）。
++    /// id 在声影里不能重复。
++    init?(keyCode: UInt32, modifiers: UInt32, id: UInt32, handler: @escaping () -> Void) {
++        self.id = id
+         self.handler = handler
+         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+         let installed = InstallEventHandler(
+             GetApplicationEventTarget(),
+-            { _, _, userData in
+-                guard let userData else { return OSStatus(eventNotHandledErr) }
+-                Unmanaged<HotKey>.fromOpaque(userData).takeUnretainedValue().handler()
+-                return noErr
++            { _, event, userData in
++                guard let event, let userData else { return OSStatus(eventNotHandledErr) }
++                return Unmanaged<HotKey>.fromOpaque(userData).takeUnretainedValue().handle(event)
+             },
+             1, &spec, Unmanaged.passUnretained(self).toOpaque(), &eventHandlerRef
+         )
+         guard installed == noErr else { return nil }
+ 
+-        let id = EventHotKeyID(signature: OSType(0x4543_4652), id: 1) // 'ECFR'
+-        let registered = RegisterEventHotKey(UInt32(kVK_ANSI_R), UInt32(cmdKey | optionKey), id,
+-                                             GetApplicationEventTarget(), 0, &hotKeyRef)
+-        guard registered == noErr else { return nil }
++        let hotKeyID = EventHotKeyID(signature: Self.signature, id: id)
++        let registered = RegisterEventHotKey(keyCode, modifiers, hotKeyID, GetApplicationEventTarget(), 0, &hotKeyRef)
++        guard registered == noErr else { return nil } // deinit 会移除已装好的处理器
++    }
++
++    private func handle(_ event: EventRef) -> OSStatus {
++        var pressed = EventHotKeyID()
++        let status = GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
++                                       nil, MemoryLayout<EventHotKeyID>.size, nil, &pressed)
++        guard status == noErr, pressed.signature == Self.signature, pressed.id == id else {
++            return OSStatus(eventNotHandledErr)
++        }
++        handler()
++        return noErr
+     }
+ 
+     deinit {
+-- 
+2.56.1
+
+
+From 4a9389eff23f97392585a83ed3991a8a889a017e Mon Sep 17 00:00:00 2001
+From: yuci <yucihent@gmail.com>
+Date: Thu, 10 Dec 2026 14:17:43 +0800
+Subject: [PATCH 07/11] =?UTF-8?q?=E6=A1=86=E9=80=89=E9=81=AE=E7=BD=A9?=
+ =?UTF-8?q?=E6=94=AF=E6=8C=81=E6=88=AA=E5=9B=BE=E7=94=A8=E7=9A=84=E6=8C=89?=
+ =?UTF-8?q?=E9=92=AE=E3=80=81=E5=B0=BA=E5=AF=B8=E6=A0=87=E7=AD=BE=E5=92=8C?=
+ =?UTF-8?q?=E5=AE=9A=E6=A0=BC=E5=BA=95=E5=9B=BE?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+录屏调用不变，表现和原来一样。
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../SelectionOverlayController.swift          |  7 ++++++-
+ Echoframe/Selection/SelectionStyle.swift      | 21 +++++++++++++++++++
+ Echoframe/Selection/SelectionView.swift       | 19 +++++++++++++----
+ 3 files changed, 42 insertions(+), 5 deletions(-)
+ create mode 100644 Echoframe/Selection/SelectionStyle.swift
+
+diff --git a/Echoframe/Selection/SelectionOverlayController.swift b/Echoframe/Selection/SelectionOverlayController.swift
+index 5c9f6bc..f8d7362 100644
+--- a/Echoframe/Selection/SelectionOverlayController.swift
++++ b/Echoframe/Selection/SelectionOverlayController.swift
+@@ -15,7 +15,10 @@ final class SelectionOverlayController {
+         self.onCancel = onCancel
+     }
+ 
+-    func show() {
++    var isShowing: Bool { !overlays.isEmpty }
++
++    /// backgrounds：截图时每块屏幕的定格画面，key 是 displayID。
++    func show(style: SelectionStyle = .recording, backgrounds: [UInt32: CGImage] = [:]) {
+         hide()
+         let front = NSWorkspace.shared.frontmostApplication
+         previousApp = front == .current ? nil : front
+@@ -23,6 +26,8 @@ final class SelectionOverlayController {
+             let window = OverlayWindow(frame: screen.frame, acceptsMouse: true)
+             let view = SelectionView(frame: CGRect(origin: .zero, size: screen.frame.size))
+             view.scale = screen.backingScaleFactor
++            view.style = style
++            view.backgroundImage = backgrounds[screen.displayID]
+             view.onBeginDrag = { [weak self, weak view] in self?.clearSelections(except: view) }
+             view.onCancel = { [weak self] in self?.onCancel() }
+             view.onConfirm = { [weak self, weak view, weak window] rect in
+diff --git a/Echoframe/Selection/SelectionStyle.swift b/Echoframe/Selection/SelectionStyle.swift
+new file mode 100644
+index 0000000..2cc52c9
+--- /dev/null
++++ b/Echoframe/Selection/SelectionStyle.swift
+@@ -0,0 +1,21 @@
++import CoreGraphics
++import EchoframeCore
++
++/// 框选界面在录屏和截图时的差别：确认按钮的文字、尺寸标签显示的像素。
++struct SelectionStyle {
++    var confirmTitle: String
++    /// 参数是已对齐像素的选区（点）和缩放倍数。
++    var sizeText: (CGRect, CGFloat) -> String
++
++    /// 录屏：标签和录出来的视频尺寸一致（取偶、有上限）。
++    static let recording = SelectionStyle(confirmTitle: "● 开始 ↩") { rect, scale in
++        let size = CaptureGeometry.outputPixelSize(for: rect, scale: scale)
++        return "\(size.width) × \(size.height)"
++    }
++
++    /// 截图：标签是截图的实际像素。
++    static let screenshot = SelectionStyle(confirmTitle: "贴图 ↩") { rect, scale in
++        let size = ScreenshotGeometry.pixelSize(for: rect, scale: scale)
++        return "\(size.width) × \(size.height)"
++    }
++}
+diff --git a/Echoframe/Selection/SelectionView.swift b/Echoframe/Selection/SelectionView.swift
+index 0d1c08d..09796aa 100644
+--- a/Echoframe/Selection/SelectionView.swift
++++ b/Echoframe/Selection/SelectionView.swift
+@@ -4,6 +4,9 @@ import EchoframeCore
+ /// 一块屏幕上的框选界面。isFlipped = true，视图坐标就是显示器内坐标（原点左上）。
+ final class SelectionView: NSView {
+     var scale: CGFloat = 2
++    var style = SelectionStyle.recording
++    /// 截图时的定格画面，铺满整个视图；录屏时为 nil，遮罩下面是实时画面。
++    var backgroundImage: CGImage? { didSet { needsDisplay = true } }
+     var onBeginDrag: (() -> Void)?
+     var onConfirm: ((CGRect) -> Void)?
+     var onCancel: (() -> Void)?
+@@ -32,6 +35,15 @@ final class SelectionView: NSView {
+     // MARK: - 绘制
+ 
+     override func draw(_ dirtyRect: NSRect) {
++        if let backgroundImage, let ctx = NSGraphicsContext.current?.cgContext {
++            // 视图是翻转的（原点左上），CGImage 按左下原点绘制，先翻回来再画。
++            ctx.saveGState()
++            ctx.translateBy(x: 0, y: bounds.height)
++            ctx.scaleBy(x: 1, y: -1)
++            ctx.interpolationQuality = .none
++            ctx.draw(backgroundImage, in: CGRect(origin: .zero, size: bounds.size))
++            ctx.restoreGState()
++        }
+         let shade = NSBezierPath(rect: bounds)
+         if let sel = selection {
+             shade.append(NSBezierPath(rect: sel))
+@@ -56,14 +68,13 @@ final class SelectionView: NSView {
+         drawSizeLabel(for: sel)
+         let (cancel, start) = buttonRects(for: sel)
+         drawButton(cancel, title: "取消 Esc", color: NSColor(white: 0.12, alpha: 0.88))
+-        drawButton(start, title: "● 开始 ↩", color: .systemRed)
++        drawButton(start, title: style.confirmTitle, color: .systemRed)
+     }
+ 
+     private func drawSizeLabel(for sel: CGRect) {
+-        // 与实际录制用同一个对齐后的选区，标签尺寸才和视频一致。
++        // 与确认后用的是同一个对齐后的选区，标签尺寸才和最终结果一致。
+         let aligned = CaptureGeometry.pixelAligned(sel, scale: scale, within: bounds)
+-        let size = CaptureGeometry.outputPixelSize(for: aligned, scale: scale)
+-        let text = NSAttributedString(string: "\(size.width) × \(size.height)", attributes: [
++        let text = NSAttributedString(string: style.sizeText(aligned, scale), attributes: [
+             .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium),
+             .foregroundColor: NSColor.white,
+         ])
+-- 
+2.56.1
+
+
+From bc4ecc2164b514cc4cb447d9775bde7149a07199 Mon Sep 17 00:00:00 2001
+From: yuci <yucihent@gmail.com>
+Date: Thu, 10 Dec 2026 14:19:26 +0800
+Subject: [PATCH 08/11] =?UTF-8?q?=E6=B7=BB=E5=8A=A0=E6=88=AA=E5=9B=BE?=
+ =?UTF-8?q?=E8=B4=B4=E5=9B=BE=EF=BC=9APrtSc=20=E6=88=AA=E5=9B=BE=EF=BC=8C?=
+ =?UTF-8?q?=E8=B4=B4=E5=9B=BE=E5=8F=AF=E6=8B=96=E5=8A=A8=E3=80=81=E7=BC=A9?=
+ =?UTF-8?q?=E6=94=BE=E3=80=81=E5=8F=B3=E9=94=AE=E4=BF=9D=E5=AD=98=E6=88=96?=
+ =?UTF-8?q?=E5=88=A0=E9=99=A4?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+按 PrtSc（F13）或点菜单「截图贴图…」，先拍下所有屏幕，在定格画面上框选，
+确认后选区变成浮在普通窗口之上的贴图。截图和录屏的框选界面不会同时出现。
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ Echoframe/AppDelegate.swift                   |  25 ++-
+ Echoframe/MenuBar/StatusItemController.swift  |  15 +-
+ Echoframe/RecorderController.swift            |   3 +
+ Echoframe/Screenshot/PinWindow.swift          | 135 ++++++++++++++++
+ .../Screenshot/ScreenshotController.swift     | 152 ++++++++++++++++++
+ 5 files changed, 326 insertions(+), 4 deletions(-)
+ create mode 100644 Echoframe/Screenshot/PinWindow.swift
+ create mode 100644 Echoframe/Screenshot/ScreenshotController.swift
+
+diff --git a/Echoframe/AppDelegate.swift b/Echoframe/AppDelegate.swift
+index d27f00e..a03597d 100644
+--- a/Echoframe/AppDelegate.swift
++++ b/Echoframe/AppDelegate.swift
+@@ -6,7 +6,9 @@ import EchoframeCore
+ final class AppDelegate: NSObject, NSApplicationDelegate {
+     private var controller: RecorderController!
+     private var statusItem: StatusItemController!
++    private var screenshot: ScreenshotController!
+     private var hotKey: HotKey?
++    private var screenshotHotKey: HotKey?
+ 
+     static func main() {
+         let app = NSApplication.shared
+@@ -21,17 +23,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
+         let notifier = Notifier()
+         statusItem = StatusItemController(
+             preferences: preferences,
+-            onToggle: { [weak self] in self?.controller.toggle() },
++            onToggle: { [weak self] in self?.recordRequested() },
++            onScreenshot: { [weak self] in self?.screenshotRequested() },
+             onQuit: { NSApp.terminate(nil) }, // 退出逻辑全部走 applicationShouldTerminate
+             onMessage: { notifier.post($0) }
+         )
+         controller = RecorderController(statusItem: statusItem, notifier: notifier, preferences: preferences)
++        screenshot = ScreenshotController(notifier: notifier)
+         hotKey = HotKey(keyCode: UInt32(kVK_ANSI_R), modifiers: UInt32(cmdKey | optionKey), id: 1) { [weak self] in
+-            self?.controller.toggle()
++            self?.recordRequested()
+         }
+         if hotKey == nil {
+             notifier.post(OutcomeMessages.hotKeyUnavailable)
+         }
++        screenshotHotKey = HotKey(keyCode: UInt32(kVK_F13), modifiers: 0, id: 2) { [weak self] in
++            self?.screenshotRequested()
++        }
++        if screenshotHotKey == nil {
++            notifier.post(OutcomeMessages.screenshotHotKeyUnavailable)
++        }
++    }
++
++    /// 两个框选界面不同时出现：截图拍屏或框选中不响应录屏，录屏框选中不响应截图。录制中可以截图。
++    @MainActor private func recordRequested() {
++        guard !screenshot.isBusy else { return }
++        controller.toggle()
++    }
++
++    @MainActor private func screenshotRequested() {
++        guard !controller.isSelecting else { return }
++        screenshot.toggle()
+     }
+ 
+     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+diff --git a/Echoframe/MenuBar/StatusItemController.swift b/Echoframe/MenuBar/StatusItemController.swift
+index b44053b..e97cba2 100644
+--- a/Echoframe/MenuBar/StatusItemController.swift
++++ b/Echoframe/MenuBar/StatusItemController.swift
+@@ -7,20 +7,23 @@ final class StatusItemController: NSObject, NSMenuDelegate {
+     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+     private let menu = NSMenu()
+     private let toggleItem = NSMenuItem()
++    private let screenshotItem = NSMenuItem(title: "截图贴图…", action: nil, keyEquivalent: "")
+     private let demoItem = NSMenuItem(title: "演示模式", action: nil, keyEquivalent: "")
+     private let loginItem = NSMenuItem(title: "登录时打开", action: nil, keyEquivalent: "")
+     private let preferences: Preferences
+     private let onToggle: () -> Void
++    private let onScreenshot: () -> Void
+     private let onQuit: () -> Void
+     private let onMessage: (OutcomeMessage) -> Void
+     private var isRecording = false
+     private let idleImage = StatusIconImage.idle()
+     private let recordingImage = StatusIconImage.recording()
+ 
+-    init(preferences: Preferences, onToggle: @escaping () -> Void, onQuit: @escaping () -> Void,
+-         onMessage: @escaping (OutcomeMessage) -> Void) {
++    init(preferences: Preferences, onToggle: @escaping () -> Void, onScreenshot: @escaping () -> Void,
++         onQuit: @escaping () -> Void, onMessage: @escaping (OutcomeMessage) -> Void) {
+         self.preferences = preferences
+         self.onToggle = onToggle
++        self.onScreenshot = onScreenshot
+         self.onQuit = onQuit
+         self.onMessage = onMessage
+         super.init()
+@@ -62,6 +65,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
+         toggleItem.keyEquivalentModifierMask = [.option, .command]
+         toggleItem.target = self
+         toggleItem.action = #selector(toggleChosen)
++        // PrtSc 在 Mac 上就是 F13，不带修饰键。
++        screenshotItem.keyEquivalent = String(Character(UnicodeScalar(NSF13FunctionKey)!))
++        screenshotItem.keyEquivalentModifierMask = []
++        screenshotItem.target = self
++        screenshotItem.action = #selector(screenshotChosen)
+         demoItem.target = self
+         demoItem.action = #selector(demoChosen)
+         loginItem.target = self
+@@ -72,6 +80,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
+         quitItem.target = self
+ 
+         menu.addItem(toggleItem)
++        menu.addItem(screenshotItem)
+         menu.addItem(.separator())
+         menu.addItem(demoItem)
+         menu.addItem(loginItem)
+@@ -89,6 +98,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
+ 
+     @objc private func toggleChosen() { onToggle() }
+ 
++    @objc private func screenshotChosen() { onScreenshot() }
++
+     @objc private func demoChosen() {
+         preferences.demoMode.toggle()
+     }
+diff --git a/Echoframe/RecorderController.swift b/Echoframe/RecorderController.swift
+index b14ad21..61224e9 100644
+--- a/Echoframe/RecorderController.swift
++++ b/Echoframe/RecorderController.swift
+@@ -36,6 +36,9 @@ final class RecorderController {
+         self.preferences = preferences
+     }
+ 
++    /// 录屏的框选界面正在显示。这时不响应截图快捷键。
++    var isSelecting: Bool { machine.state == .selecting }
++
+     var outputDirectory: URL {
+         let movies = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask)[0]
+         return RecordingNaming.outputDirectory(moviesDirectory: movies)
+diff --git a/Echoframe/Screenshot/PinWindow.swift b/Echoframe/Screenshot/PinWindow.swift
+new file mode 100644
+index 0000000..2161829
+--- /dev/null
++++ b/Echoframe/Screenshot/PinWindow.swift
+@@ -0,0 +1,135 @@
++import AppKit
++import EchoframeCore
++
++/// 一张贴图：浮在普通窗口之上，可拖动、可缩放，右键保存或删除。
++@MainActor
++final class PinWindow: NSPanel {
++    let image: CGImage
++    /// 截图所在屏幕的缩放倍数，保存 PNG 时写进 DPI。
++    let scale: CGFloat
++    /// 截图原始大小（点），缩放倍数相对它计算。
++    private let originalSize: CGSize
++    private let onSave: (PinWindow) -> Void
++    private let onClose: (PinWindow) -> Void
++    private let pinView: PinView
++
++    init(image: CGImage, scale: CGFloat, frame: CGRect,
++         onSave: @escaping (PinWindow) -> Void, onClose: @escaping (PinWindow) -> Void) {
++        self.image = image
++        self.scale = scale
++        self.originalSize = frame.size
++        self.onSave = onSave
++        self.onClose = onClose
++        self.pinView = PinView(image: image)
++        super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
++        isOpaque = false
++        backgroundColor = .clear
++        hasShadow = true
++        level = .floating
++        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
++        isMovableByWindowBackground = true
++        isReleasedWhenClosed = false
++        hidesOnDeactivate = false
++        contentView = pinView
++        pinView.menuProvider = { [weak self] in self?.contextMenu() }
++        pinView.onZoom = { [weak self] factor in self?.zoom(by: factor) }
++    }
++
++    override var canBecomeKey: Bool { false }
++    override var canBecomeMain: Bool { false }
++
++    private func zoom(by factor: CGFloat) {
++        let next = PinZoom.zoomedFrame(current: frame, originalSize: originalSize,
++                                       anchor: NSEvent.mouseLocation, factor: factor)
++        setFrame(next, display: true)
++        invalidateShadow()
++        pinView.showPercent(PinZoom.percentText(scale: next.width / originalSize.width))
++    }
++
++    private func contextMenu() -> NSMenu {
++        let menu = NSMenu()
++        let save = NSMenuItem(title: "保存", action: #selector(saveChosen), keyEquivalent: "")
++        save.target = self
++        let delete = NSMenuItem(title: "删除", action: #selector(deleteChosen), keyEquivalent: "")
++        delete.target = self
++        menu.addItem(save)
++        menu.addItem(delete)
++        return menu
++    }
++
++    @objc private func saveChosen() { onSave(self) }
++    @objc private func deleteChosen() { onClose(self) }
++}
++
++/// 贴图内容：铺满窗口画截图，处理滚轮、捏合和右键，缩放时在中央显示百分比。
++private final class PinView: NSView {
++    var menuProvider: (() -> NSMenu?)?
++    var onZoom: ((CGFloat) -> Void)?
++    private let image: CGImage
++    private let badge = NSTextField(labelWithString: "")
++    private var hideBadge: DispatchWorkItem?
++
++    init(image: CGImage) {
++        self.image = image
++        super.init(frame: .zero)
++        badge.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
++        badge.textColor = .white
++        badge.alignment = .center
++        badge.wantsLayer = true
++        badge.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.7).cgColor
++        badge.layer?.cornerRadius = 6
++        badge.alphaValue = 0
++        addSubview(badge)
++    }
++
++    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
++
++    override var mouseDownCanMoveWindow: Bool { true }
++    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
++
++    override func draw(_ dirtyRect: NSRect) {
++        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
++        ctx.interpolationQuality = .high
++        ctx.draw(image, in: bounds)
++    }
++
++    override func layout() {
++        super.layout()
++        centerBadge()
++    }
++
++    override func scrollWheel(with event: NSEvent) {
++        guard event.scrollingDeltaY != 0 else { return }
++        onZoom?(PinZoom.scrollFactor(deltaY: event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas))
++    }
++
++    override func magnify(with event: NSEvent) {
++        onZoom?(1 + event.magnification)
++    }
++
++    override func menu(for event: NSEvent) -> NSMenu? {
++        menuProvider?()
++    }
++
++    func showPercent(_ text: String) {
++        badge.stringValue = "  \(text)  "
++        badge.sizeToFit()
++        centerBadge()
++        badge.alphaValue = 1
++        hideBadge?.cancel()
++        let work = DispatchWorkItem { [weak self] in
++            NSAnimationContext.runAnimationGroup { context in
++                context.duration = 0.25
++                self?.badge.animator().alphaValue = 0
++            }
++        }
++        hideBadge = work
++        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
++    }
++
++    private func centerBadge() {
++        let size = badge.fittingSize
++        badge.frame = CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2,
++                             width: size.width, height: size.height)
++    }
++}
+diff --git a/Echoframe/Screenshot/ScreenshotController.swift b/Echoframe/Screenshot/ScreenshotController.swift
+new file mode 100644
+index 0000000..4034f9d
+--- /dev/null
++++ b/Echoframe/Screenshot/ScreenshotController.swift
+@@ -0,0 +1,152 @@
++import AppKit
++import EchoframeCore
++import ScreenCaptureKit
++import os
++
++/// 截图贴图：先拍下所有屏幕，在定格画面上框选，确认后把选区变成贴图。
++/// 和录屏的状态机互不相干，两边只通过「当前有没有框选界面」互相避让（见 AppDelegate）。
++@MainActor
++final class ScreenshotController {
++    private struct Shot {
++        let image: CGImage
++        let scale: CGFloat
++    }
++
++    private enum State {
++        case idle
++        case capturing
++        case selecting([UInt32: Shot])
++    }
++
++    private struct CaptureError: LocalizedError {
++        let message: String
++        var errorDescription: String? { message }
++    }
++
++    private var state = State.idle
++    private var pins: [PinWindow] = []
++    private let notifier: Notifier
++    private let log = Logger(subsystem: "io.github.hezizi.echoframe", category: "screenshot")
++    private lazy var overlay = SelectionOverlayController(
++        onConfirm: { [weak self] in self?.confirm($0) },
++        onCancel: { [weak self] in self?.cancel() }
++    )
++
++    init(notifier: Notifier) {
++        self.notifier = notifier
++    }
++
++    /// 正在拍屏或框选。这时不响应录屏快捷键。
++    var isBusy: Bool {
++        if case .idle = state { return false }
++        return true
++    }
++
++    /// PrtSc 或菜单「截图贴图…」：空闲时开始，框选中再按一次取消，拍屏途中忽略。
++    func toggle() {
++        switch state {
++        case .selecting:
++            cancel()
++        case .capturing:
++            return
++        case .idle:
++            guard Permissions.hasScreenRecording() else {
++                Permissions.presentScreenRecordingPrompt()
++                return
++            }
++            state = .capturing
++            Task { await captureAndSelect() }
++        }
++    }
++
++    private func captureAndSelect() async {
++        do {
++            let shots = try await captureAllScreens()
++            guard case .capturing = state else { return }
++            state = .selecting(shots)
++            overlay.show(style: .screenshot, backgrounds: shots.mapValues(\.image))
++        } catch {
++            log.error("capture failed: \(error.localizedDescription, privacy: .public)")
++            state = .idle
++            notifier.post(OutcomeMessages.screenshotFailed(error.localizedDescription))
++        }
++    }
++
++    /// 并行拍下每块屏幕，按实际像素、不带指针。排除声影自己的窗口（录制红框、点击圆圈），
++    /// 但保留已有的贴图：它们是用户正在看的内容。
++    private func captureAllScreens() async throws -> [UInt32: Shot] {
++        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
++        let pid = ProcessInfo.processInfo.processIdentifier
++        let ownApps = content.applications.filter { $0.processID == pid }
++        let pinIDs = Set(pins.map { CGWindowID($0.windowNumber) })
++        let keptWindows = content.windows.filter { pinIDs.contains($0.windowID) }
++
++        var requests: [(UInt32, SCContentFilter, SCStreamConfiguration, CGFloat)] = []
++        for screen in NSScreen.screens {
++            guard let display = content.displays.first(where: { $0.displayID == screen.displayID }) else {
++                throw CaptureError(message: "显示器不可用")
++            }
++            let scale = screen.backingScaleFactor
++            let config = SCStreamConfiguration()
++            config.width = Int((screen.frame.width * scale).rounded())
++            config.height = Int((screen.frame.height * scale).rounded())
++            config.showsCursor = false
++            let filter = SCContentFilter(display: display, excludingApplications: ownApps, exceptingWindows: keptWindows)
++            requests.append((screen.displayID, filter, config, scale))
++        }
++
++        return try await withThrowingTaskGroup(of: (UInt32, Shot).self) { group in
++            for (id, filter, config, scale) in requests {
++                group.addTask {
++                    let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
++                    return (id, Shot(image: image, scale: scale))
++                }
++            }
++            var shots: [UInt32: Shot] = [:]
++            for try await (id, shot) in group { shots[id] = shot }
++            return shots
++        }
++    }
++
++    private func cancel() {
++        state = .idle
++        overlay.hide()
++    }
++
++    private func confirm(_ selection: Selection) {
++        guard case .selecting(let shots) = state, let shot = shots[selection.displayID] else { return cancel() }
++        cancel()
++        let crop = ScreenshotGeometry.cropRect(for: selection.rectInDisplay, scale: shot.scale,
++                                               imageSize: CGSize(width: shot.image.width, height: shot.image.height))
++        guard let image = shot.image.cropping(to: crop) else {
++            notifier.post(OutcomeMessages.screenshotFailed("裁剪选区失败"))
++            return
++        }
++        let frame = CaptureGeometry.globalRect(fromDisplayLocal: selection.rectInDisplay, screenFrame: selection.screenFrame)
++        let pin = PinWindow(image: image, scale: shot.scale, frame: frame,
++                            onSave: { [weak self] in self?.save($0) },
++                            onClose: { [weak self] in self?.close($0) })
++        pins.append(pin)
++        pin.orderFrontRegardless()
++    }
++
++    private func save(_ pin: PinWindow) {
++        let movies = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask)[0]
++        let url = RecordingNaming.screenshotURL(in: RecordingNaming.outputDirectory(moviesDirectory: movies),
++                                                date: Date(), timeZone: .current) {
++            FileManager.default.fileExists(atPath: $0.path)
++        }
++        do {
++            try PNGWriter.write(pin.image, scale: pin.scale, to: url)
++            notifier.post(OutcomeMessages.screenshotSaved(url))
++        } catch {
++            log.error("save failed: \(error.localizedDescription, privacy: .public)")
++            notifier.post(OutcomeMessages.screenshotSaveFailed(error.localizedDescription))
++        }
++    }
++
++    private func close(_ pin: PinWindow) {
++        pin.close()
++        pins.removeAll { $0 === pin }
++    }
++}
+-- 
+2.56.1
+
+
+From ddb9aed9e2fc5eb8331147f8d4aafcf171c3bd3f Mon Sep 17 00:00:00 2001
+From: yuci <yucihent@gmail.com>
+Date: Thu, 10 Dec 2026 14:19:51 +0800
+Subject: [PATCH 09/11] =?UTF-8?q?README=20=E6=B7=BB=E5=8A=A0=E6=88=AA?=
+ =?UTF-8?q?=E5=9B=BE=E8=B4=B4=E5=9B=BE=E8=AF=B4=E6=98=8E?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ README.md | 30 ++++++++++++++++++++++++++++--
+ 1 file changed, 28 insertions(+), 2 deletions(-)
+
+diff --git a/README.md b/README.md
+index a2b9019..4ef7762 100644
+--- a/README.md
++++ b/README.md
+@@ -4,9 +4,12 @@
+ 
+ # 声影 Echoframe
+ 
+-macOS 菜单栏录屏小工具。按 ⌥⌘R，拖一个框，回车，就能把这块画面连同电脑里正在播放的声音录成 MP4。
++macOS 菜单栏录屏和截图小工具。
+ 
+-macOS 自带的录屏（⌘⇧5）录不到系统声音，要录就得装虚拟声卡或者开 OBS。声影只做"框选 + 系统声音 + 直接出 MP4"这一件事，不用任何设置。
++- **录屏**：按 ⌥⌘R，拖一个框，回车，就能把这块画面连同电脑里正在播放的声音录成 MP4。
++- **截图贴图**：按 PrtSc，拖一个框，回车，截下来的图会贴在屏幕上，可以拖动、缩放，右键保存或删除。
++
++macOS 自带的录屏（⌘⇧5）录不到系统声音，要录就得装虚拟声卡或者开 OBS。声影录屏只做"框选 + 系统声音 + 直接出 MP4"这一件事，不用任何设置。
+ 
+ - 录游戏：只录画面和声音，60 帧。
+ - 录操作演示：录进鼠标指针，每次点击会出现一个圆圈，看的人知道你点了哪里。
+@@ -117,11 +120,28 @@ macOS 大约每月会弹窗问一次是否继续允许声影录屏，点允许
+ 
+ 圆圈画在屏幕上，你看到的就是视频里的样子，点击照常作用到下面的应用。录制中不能切换，录游戏前记得先关掉。
+ 
++## 截图贴图
++
++1. 按外接键盘上的 **PrtSc**（Print Screen），或者点菜单栏图标 →「截图贴图…」。PC 键盘接到 Mac 上时，PrtSc 就是 F13。
++2. 声影先拍下所有屏幕，画面定格、变暗。弹出菜单、鼠标悬停提示也会一起定格，可以截到。
++3. 拖一个框，操作和录屏框选一样：拖四个角调整大小，在框里拖动整体移动，点一下不拖选中整块屏幕。左上角显示截图的像素尺寸。
++4. 按 **回车** 或点「贴图」，选区变成一张贴图，留在原来的位置。按 **Esc**、点「取消」或再按一次 PrtSc 取消。
++
++贴图浮在普通窗口之上，切换桌面也跟着走，可以同时贴好几张：
++
++- **拖动**：在图上按住拖。
++- **缩放**：滚轮或触控板双指捏合，以鼠标位置为中心，范围是原始大小的 10%～500%。缩放时中间会短暂显示百分比。
++- **右键 → 保存**：按原始像素存成 PNG，放在「影片/声影」，文件名形如 `Echoframe-20261210-153012.png`。存好后弹出通知，点通知在访达里选中文件。贴图保存后不会关掉，可以再存。
++- **右键 → 删除**：关掉这张贴图。
++
++新的截图会把已经贴着的贴图一起截进去，但不会截到录制时的红色虚线和点击圆圈。录制中也可以截图，不影响录制。
++
+ ## 菜单
+ 
+ | 菜单项 | 作用 |
+ |---|---|
+ | 开始录制… / 停止录制 ⌥⌘R | 同快捷键 |
++| 截图贴图… F13 | 同 PrtSc |
+ | 演示模式 | 见上一节，退出后保持上次的设置 |
+ | 登录时打开 | 开机登录后自动启动声影 |
+ | 打开「影片/声影」文件夹 | 在访达里打开保存位置 |
+@@ -136,6 +156,8 @@ macOS 大约每月会弹窗问一次是否继续允许声影录屏，点允许
+ 
+ 录制时先写成 `.mov`，停止后不重新编码、直接转成 `.mp4`，转换不到一秒。
+ 
++截图保存的 PNG 也放在这个文件夹。
++
+ ## 出问题时
+ 
+ | 情况 | 声影会怎样 |
+@@ -156,6 +178,8 @@ macOS 大约每月会弹窗问一次是否继续允许声影录屏，点允许
+ - 选区只能在一块屏幕内，不能跨屏。
+ - 不录麦克风，不能暂停，没有剪辑功能。剪头尾可以用 QuickTime（编辑 → 修剪）。
+ - ⌥⌘R 不能自定义。如果被其他应用占用，声影启动时会发通知，这时可以从菜单栏开始录制。
++- 截图快捷键是外接 PC 键盘上的 PrtSc（F13），不能自定义。Mac 自带键盘上没有这个键，要从菜单栏图标点「截图贴图…」。
++- 贴图只在屏幕上，退出声影后就没了，需要留下的先右键保存。
+ 
+ ## 开发
+ 
+@@ -188,6 +212,7 @@ cd Packages/EchoframeCore && swift run DMGBackgroundGenerator ../../scripts/dmg
+ Packages/EchoframeCore/   不依赖界面的逻辑，全部有单元测试
+   Geometry/               选区坐标换算、拖框和调角
+   Output/                 文件命名、编码参数、通知文案、磁盘阈值
++  Screenshot/             截图裁剪换算、贴图缩放、PNG 保存
+   Recording/              MovieWriter（写视频）、Remuxer（MOV 转 MP4）
+   State/                  录制状态机
+   Icon/                   图标图形（菜单栏和 App 图标共用）
+@@ -195,6 +220,7 @@ Echoframe/                AppKit 应用
+   MenuBar/                菜单栏图标和菜单
+   Selection/              框选遮罩
+   Recording/              ScreenCaptureKit 录制、红框、点击圆圈
++  Screenshot/             截图流程、贴图窗口
+   System/                 快捷键、权限、通知、登录项、系统事件
+ docs/superpowers/         设计文档、实现计划、验收记录
+ ```
+-- 
+2.56.1
+
+
+From bae5afce80a0c4784293b939969294c63013b92b Mon Sep 17 00:00:00 2001
+From: yuci <yucihent@gmail.com>
+Date: Thu, 10 Dec 2026 14:27:37 +0800
+Subject: [PATCH 10/11] =?UTF-8?q?=E8=B4=B4=E5=9B=BE=E5=8F=AA=E4=BF=9D?=
+ =?UTF-8?q?=E7=95=99=E9=80=89=E5=8C=BA=E5=83=8F=E7=B4=A0=EF=BC=8C=E4=B8=8D?=
+ =?UTF-8?q?=E5=86=8D=E5=BC=95=E7=94=A8=E6=95=B4=E5=BC=A0=E5=85=A8=E5=B1=8F?=
+ =?UTF-8?q?=E6=88=AA=E5=9B=BE?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+cropping(to:) 的结果引用着原图，每张贴图都会把整块屏幕的像素一直留在内存里。
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../Screenshot/ScreenshotController.swift     |  2 +-
+ .../EchoframeCore/Screenshot/ImageCrop.swift  | 22 ++++++
+ .../EchoframeCoreTests/ImageCropTests.swift   | 79 +++++++++++++++++++
+ 3 files changed, 102 insertions(+), 1 deletion(-)
+ create mode 100644 Packages/EchoframeCore/Sources/EchoframeCore/Screenshot/ImageCrop.swift
+ create mode 100644 Packages/EchoframeCore/Tests/EchoframeCoreTests/ImageCropTests.swift
+
+diff --git a/Echoframe/Screenshot/ScreenshotController.swift b/Echoframe/Screenshot/ScreenshotController.swift
+index 4034f9d..f4a8acd 100644
+--- a/Echoframe/Screenshot/ScreenshotController.swift
++++ b/Echoframe/Screenshot/ScreenshotController.swift
+@@ -118,7 +118,7 @@ final class ScreenshotController {
+         cancel()
+         let crop = ScreenshotGeometry.cropRect(for: selection.rectInDisplay, scale: shot.scale,
+                                                imageSize: CGSize(width: shot.image.width, height: shot.image.height))
+-        guard let image = shot.image.cropping(to: crop) else {
++        guard let image = ImageCrop.copy(of: shot.image, in: crop) else {
+             notifier.post(OutcomeMessages.screenshotFailed("裁剪选区失败"))
+             return
+         }
+diff --git a/Packages/EchoframeCore/Sources/EchoframeCore/Screenshot/ImageCrop.swift b/Packages/EchoframeCore/Sources/EchoframeCore/Screenshot/ImageCrop.swift
+new file mode 100644
+index 0000000..eff02a8
+--- /dev/null
++++ b/Packages/EchoframeCore/Sources/EchoframeCore/Screenshot/ImageCrop.swift
+@@ -0,0 +1,22 @@
++import CoreGraphics
++
++/// 从整屏截图裁出选区。
++public enum ImageCrop {
++    /// 把选区画进一块只有选区大小的新位图。不能直接用 cropping(to:)：它的结果引用着整张原图，
++    /// 每张贴图都会把整块屏幕的像素（Retina 屏几十 MB）一直留在内存里。
++    /// rect 是像素坐标，原点左上（和 cropping(to:) 一致）。
++    public static func copy(of image: CGImage, in rect: CGRect) -> CGImage? {
++        let width = Int(rect.width), height = Int(rect.height)
++        guard width > 0, height > 0 else { return nil }
++        let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil }
++            ?? CGColorSpace(name: CGColorSpace.sRGB)!
++        guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
++                                  space: space, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
++                                      | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
++        ctx.interpolationQuality = .none
++        // 位图原点在左下：把原图整体平移，让选区正好落在 (0, 0, width, height)。
++        ctx.draw(image, in: CGRect(x: -rect.minX, y: rect.maxY - CGFloat(image.height),
++                                   width: CGFloat(image.width), height: CGFloat(image.height)))
++        return ctx.makeImage()
++    }
++}
+diff --git a/Packages/EchoframeCore/Tests/EchoframeCoreTests/ImageCropTests.swift b/Packages/EchoframeCore/Tests/EchoframeCoreTests/ImageCropTests.swift
+new file mode 100644
+index 0000000..6575256
+--- /dev/null
++++ b/Packages/EchoframeCore/Tests/EchoframeCoreTests/ImageCropTests.swift
+@@ -0,0 +1,79 @@
++import CoreGraphics
++import Testing
++@testable import EchoframeCore
++
++/// 4×4：左半红、右半蓝。
++private func halves() -> CGImage {
++    let ctx = CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
++                        space: CGColorSpace(name: CGColorSpace.sRGB)!,
++                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
++    ctx.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
++    ctx.fill(CGRect(x: 0, y: 0, width: 2, height: 4))
++    ctx.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
++    ctx.fill(CGRect(x: 2, y: 0, width: 2, height: 4))
++    return ctx.makeImage()!
++}
++
++private func rgba(_ image: CGImage) -> [UInt8] {
++    var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
++    let ctx = CGContext(data: &bytes, width: image.width, height: image.height, bitsPerComponent: 8,
++                        bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
++                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
++    ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
++    return bytes
++}
++
++@Test func cropCopyHasTheSelectedPixels() throws {
++    let crop = try #require(ImageCrop.copy(of: halves(), in: CGRect(x: 2, y: 0, width: 2, height: 4)))
++    #expect(crop.width == 2 && crop.height == 4)
++    let px = rgba(crop)
++    for i in stride(from: 0, to: px.count, by: 4) {
++        #expect(Array(px[i..<i + 4]) == [0, 0, 255, 255])
++    }
++}
++
++nonisolated(unsafe) private var sourcePixelsReleased = false
++
++/// 像素放在自带释放回调的 data provider 里，原图被释放时回调会把标记置为 true。
++private func trackedSource(width: Int, height: Int) -> CGImage {
++    let size = width * height * 4
++    let buffer = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 16)
++    buffer.initializeMemory(as: UInt8.self, repeating: 200, count: size)
++    let provider = CGDataProvider(dataInfo: nil, data: buffer, size: size) { _, data, _ in
++        data.deallocate()
++        sourcePixelsReleased = true
++    }!
++    return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
++                   space: CGColorSpace(name: CGColorSpace.sRGB)!,
++                   bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
++                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
++}
++
++@Test func cropCopyDoesNotKeepTheWholeImage() throws {
++    // 贴图只应持有选区的像素：只剩裁剪结果时，整张全屏截图要能被释放。
++    sourcePixelsReleased = false
++    var crop: CGImage?
++    do {
++        let source = trackedSource(width: 64, height: 64)
++        crop = ImageCrop.copy(of: source, in: CGRect(x: 0, y: 0, width: 8, height: 8))
++    }
++    #expect(crop?.width == 8)
++    #expect(sourcePixelsReleased)
++}
++
++@Test func cropCopyUsesTopLeftOrigin() throws {
++    // 4×4：上半绿、下半红（CGContext 原点在左下，上半是 y 2..4）。裁 (0,0,4,2) 应该拿到上半。
++    let ctx = CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
++                        space: CGColorSpace(name: CGColorSpace.sRGB)!,
++                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
++    ctx.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
++    ctx.fill(CGRect(x: 0, y: 0, width: 4, height: 2))
++    ctx.setFillColor(CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1))
++    ctx.fill(CGRect(x: 0, y: 2, width: 4, height: 2))
++    let crop = try #require(ImageCrop.copy(of: ctx.makeImage()!, in: CGRect(x: 0, y: 0, width: 4, height: 2)))
++    #expect(crop.height == 2)
++    let px = rgba(crop)
++    for i in stride(from: 0, to: px.count, by: 4) {
++        #expect(Array(px[i..<i + 4]) == [0, 255, 0, 255])
++    }
++}
+-- 
+2.56.1
+
+
+From d1d215cd10b9caaf3062895f1d69251573a9f2d5 Mon Sep 17 00:00:00 2001
+From: yuci <yucihent@gmail.com>
+Date: Thu, 10 Dec 2026 14:28:11 +0800
+Subject: [PATCH 11/11] =?UTF-8?q?=E8=B4=B4=E5=9B=BE=E6=94=BE=E5=A4=A7?=
+ =?UTF-8?q?=E6=97=B6=E9=95=BF=E8=BE=B9=E4=B8=8D=E8=B6=85=E8=BF=87=206000?=
+ =?UTF-8?q?=20=E7=82=B9?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+整屏贴图放到 500% 会超过窗口尺寸上限，被系统截断后图片变形，还会占几百 MB 内存。
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../Sources/EchoframeCore/Screenshot/PinZoom.swift       | 6 +++++-
+ .../Tests/EchoframeCoreTests/PinZoomTests.swift          | 9 +++++++++
+ 2 files changed, 14 insertions(+), 1 deletion(-)
+
+diff --git a/Packages/EchoframeCore/Sources/EchoframeCore/Screenshot/PinZoom.swift b/Packages/EchoframeCore/Sources/EchoframeCore/Screenshot/PinZoom.swift
+index 39d4d6f..8d6c703 100644
+--- a/Packages/EchoframeCore/Sources/EchoframeCore/Screenshot/PinZoom.swift
++++ b/Packages/EchoframeCore/Sources/EchoframeCore/Screenshot/PinZoom.swift
+@@ -7,11 +7,15 @@ public enum PinZoom {
+     public static let maxScale: CGFloat = 5
+     /// 缩小时宽、高都不小于这个点数，免得贴图小到找不到、点不中。
+     public static let minSide: CGFloat = 16
++    /// 放大时长边不超过这个点数。窗口尺寸上限是 10000 点，超过后窗口会被系统截断、图片变形；
++    /// 整屏贴图放到 500% 也没有用处，还会占几百 MB 内存。
++    public static let maxSide: CGFloat = 6000
+ 
+     /// 缩放后的窗口 frame（全局坐标）。anchor 在窗口里的相对位置保持不变。
+     public static func zoomedFrame(current: CGRect, originalSize: CGSize, anchor: CGPoint, factor: CGFloat) -> CGRect {
+         let lowest = max(minScale, minSide / min(originalSize.width, originalSize.height))
+-        let scale = min(max(current.width / originalSize.width * factor, lowest), maxScale)
++        let highest = max(lowest, min(maxScale, maxSide / max(originalSize.width, originalSize.height)))
++        let scale = min(max(current.width / originalSize.width * factor, lowest), highest)
+         let size = CGSize(width: originalSize.width * scale, height: originalSize.height * scale)
+         let rx = (anchor.x - current.minX) / current.width
+         let ry = (anchor.y - current.minY) / current.height
+diff --git a/Packages/EchoframeCore/Tests/EchoframeCoreTests/PinZoomTests.swift b/Packages/EchoframeCore/Tests/EchoframeCoreTests/PinZoomTests.swift
+index 1150908..e871cb9 100644
+--- a/Packages/EchoframeCore/Tests/EchoframeCoreTests/PinZoomTests.swift
++++ b/Packages/EchoframeCore/Tests/EchoframeCoreTests/PinZoomTests.swift
+@@ -39,3 +39,12 @@ private let original = CGSize(width: 200, height: 100)
+     #expect(PinZoom.percentText(scale: 1.5) == "150%")
+     #expect(PinZoom.percentText(scale: 0.104) == "10%")
+ }
++
++@Test func zoomOfLargePinStopsAtMaxSide() {
++    // 整屏贴图（3440×1440 点）放到 500% 会超过窗口尺寸上限，长边停在 maxSide。
++    let screen = CGSize(width: 3440, height: 1440)
++    let f = PinZoom.zoomedFrame(current: CGRect(origin: .zero, size: screen), originalSize: screen,
++                                anchor: .zero, factor: 10)
++    #expect(f.width == PinZoom.maxSide)
++    #expect(abs(f.height - 1440 * PinZoom.maxSide / 3440) < 1e-9)
++}
+-- 
+2.56.1
+

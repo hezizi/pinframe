@@ -1,0 +1,9 @@
+.DS_Store
+.superpowers/
+Pinframe.xcodeproj/
+Pinframe/Info.plist
+build/
+dist/
+Config/Local.xcconfig
+Packages/PinframeCore/.build/
+Packages/PinframeCore/.swiftpm/
