@@ -23,6 +23,10 @@ public enum PinframeMessages {
         OutcomeMessage(title: "定影 · 截图保存失败", body: detail, revealURL: nil)
     }
 
+    public static func copyFailed(_ detail: String) -> OutcomeMessage {
+        OutcomeMessage(title: "定影 · 截图复制失败", body: detail, revealURL: nil)
+    }
+
     public static func captureFailed(_ detail: String) -> OutcomeMessage {
         OutcomeMessage(title: "定影 · 无法截图", body: detail, revealURL: nil)
     }

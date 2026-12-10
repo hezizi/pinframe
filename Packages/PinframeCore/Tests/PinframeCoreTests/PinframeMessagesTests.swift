@@ -10,6 +10,7 @@ import Testing
 
 @Test func failureMessages() {
     #expect(PinframeMessages.saveFailed("x") == OutcomeMessage(title: "定影 · 截图保存失败", body: "x", revealURL: nil))
+    #expect(PinframeMessages.copyFailed("x") == OutcomeMessage(title: "定影 · 截图复制失败", body: "x", revealURL: nil))
     #expect(PinframeMessages.captureFailed("x") == OutcomeMessage(title: "定影 · 无法截图", body: "x", revealURL: nil))
     #expect(PinframeMessages.loginItemFailed("x")
             == OutcomeMessage(title: "定影 · 无法设置登录时打开", body: "x", revealURL: nil))

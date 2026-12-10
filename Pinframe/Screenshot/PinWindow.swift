@@ -1,7 +1,7 @@
 import AppKit
 import PinframeCore
 
-/// 一张贴图：浮在普通窗口之上，可拖动、可缩放，右键保存或删除。
+/// 一张贴图：浮在普通窗口之上，可拖动、可缩放，右键复制、保存或删除。
 @MainActor
 final class PinWindow: NSPanel {
     let image: CGImage
@@ -9,15 +9,18 @@ final class PinWindow: NSPanel {
     let scale: CGFloat
     /// 截图原始大小（点），缩放倍数相对它计算。
     private let originalSize: CGSize
+    private let onCopy: (PinWindow) -> Void
     private let onSave: (PinWindow) -> Void
     private let onClose: (PinWindow) -> Void
     private let pinView: PinView
 
     init(image: CGImage, scale: CGFloat, frame: CGRect,
-         onSave: @escaping (PinWindow) -> Void, onClose: @escaping (PinWindow) -> Void) {
+         onCopy: @escaping (PinWindow) -> Void, onSave: @escaping (PinWindow) -> Void,
+         onClose: @escaping (PinWindow) -> Void) {
         self.image = image
         self.scale = scale
         self.originalSize = frame.size
+        self.onCopy = onCopy
         self.onSave = onSave
         self.onClose = onClose
         self.pinView = PinView(image: image)
@@ -48,15 +51,19 @@ final class PinWindow: NSPanel {
 
     private func contextMenu() -> NSMenu {
         let menu = NSMenu()
+        let copy = NSMenuItem(title: "复制", action: #selector(copyChosen), keyEquivalent: "")
+        copy.target = self
         let save = NSMenuItem(title: "保存", action: #selector(saveChosen), keyEquivalent: "")
         save.target = self
         let delete = NSMenuItem(title: "删除", action: #selector(deleteChosen), keyEquivalent: "")
         delete.target = self
+        menu.addItem(copy)
         menu.addItem(save)
         menu.addItem(delete)
         return menu
     }
 
+    @objc private func copyChosen() { onCopy(self) }
     @objc private func saveChosen() { onSave(self) }
     @objc private func deleteChosen() { onClose(self) }
 }

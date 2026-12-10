@@ -138,10 +138,29 @@ final class ScreenshotController {
         }
         let frame = CaptureGeometry.globalRect(fromDisplayLocal: selection.rectInDisplay, screenFrame: selection.screenFrame)
         let pin = PinWindow(image: image, scale: shot.scale, frame: frame,
+                            onCopy: { [weak self] in self?.copy($0) },
                             onSave: { [weak self] in self?.save($0) },
                             onClose: { [weak self] in self?.close($0) })
         pins.append(pin)
         pin.orderFrontRegardless()
+    }
+
+    /// 按原始像素放进剪贴板：PNG 和 TIFF 各一份，粘贴到只认其中一种的应用里也能用。
+    private func copy(_ pin: PinWindow) {
+        do {
+            let png = try PNGWriter.pngData(pin.image, scale: pin.scale)
+            let rep = NSBitmapImageRep(cgImage: pin.image)
+            rep.size = CGSize(width: CGFloat(pin.image.width) / pin.scale, height: CGFloat(pin.image.height) / pin.scale)
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            pasteboard.setData(png, forType: .png)
+            if let tiff = rep.tiffRepresentation {
+                pasteboard.setData(tiff, forType: .tiff)
+            }
+        } catch {
+            log.error("copy failed: \(error.localizedDescription, privacy: .public)")
+            notifier.post(PinframeMessages.copyFailed(error.localizedDescription))
+        }
     }
 
     private func save(_ pin: PinWindow) {
