@@ -145,6 +145,7 @@ Packages/PinframeCore/    不依赖界面的逻辑，全部有单元测试
   Geometry/               选区坐标换算、拖框和调角
   Screenshot/             截图裁剪换算、贴图缩放、PNG 保存、拍屏排除规则
   Output/                 文件命名、通知文案
+  Permission/             没有屏幕录制权限时的提示步骤
   Icon/                   图标图形（菜单栏和 App 图标共用）
 Pinframe/                 AppKit 应用
   MenuBar/                菜单栏图标和菜单
