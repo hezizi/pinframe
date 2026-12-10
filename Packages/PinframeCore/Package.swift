@@ -9,6 +9,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "PinframeCore"),
+        .executableTarget(name: "IconGenerator", dependencies: ["PinframeCore"]),
         .testTarget(name: "PinframeCoreTests", dependencies: ["PinframeCore"]),
     ],
     swiftLanguageModes: [.v5]
