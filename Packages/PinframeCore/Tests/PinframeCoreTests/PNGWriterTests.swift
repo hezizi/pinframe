@@ -38,3 +38,15 @@ private func sampleImage(width: Int, height: Int) -> CGImage {
         try PNGWriter.write(sampleImage(width: 4, height: 4), scale: 1, to: file.appending(path: "x.png"))
     }
 }
+
+@Test func encodesPNGDataWithRetinaDPI() throws {
+    let data = try PNGWriter.pngData(sampleImage(width: 30, height: 20), scale: 2)
+
+    let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+    #expect(CGImageSourceGetType(source) as String? == "public.png")
+    let props = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+    #expect(props[kCGImagePropertyPixelWidth] as? Int == 30)
+    #expect(props[kCGImagePropertyPixelHeight] as? Int == 20)
+    #expect(props[kCGImagePropertyDPIWidth] as? Double == 144)
+    #expect(props[kCGImagePropertyDPIHeight] as? Double == 144)
+}
