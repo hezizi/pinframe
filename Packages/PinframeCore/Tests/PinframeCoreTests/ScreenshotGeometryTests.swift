@@ -25,3 +25,23 @@ import Testing
                                         imageSize: CGSize(width: 3023, height: 1963))
             == CGRect(x: 2824, y: 1764, width: 199, height: 199))
 }
+
+private let builtIn = CGRect(x: 0, y: 0, width: 1512, height: 982)
+
+@Test func displayUnchangedWhenFrameAndScaleMatch() {
+    #expect(ScreenshotGeometry.displayUnchanged(capturedFrame: builtIn, capturedScale: 2,
+                                                currentFrame: builtIn, currentScale: 2))
+}
+
+@Test func displayChangedWhenUnplugged() {
+    #expect(!ScreenshotGeometry.displayUnchanged(capturedFrame: builtIn, capturedScale: 2,
+                                                 currentFrame: nil, currentScale: nil))
+}
+
+@Test func displayChangedWhenResolutionChanges() {
+    #expect(!ScreenshotGeometry.displayUnchanged(capturedFrame: builtIn, capturedScale: 2,
+                                                 currentFrame: CGRect(x: 0, y: 0, width: 1800, height: 1169),
+                                                 currentScale: 2))
+    #expect(!ScreenshotGeometry.displayUnchanged(capturedFrame: builtIn, capturedScale: 2,
+                                                 currentFrame: builtIn, currentScale: 1))
+}

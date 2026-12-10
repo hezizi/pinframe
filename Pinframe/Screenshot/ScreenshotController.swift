@@ -9,6 +9,8 @@ final class ScreenshotController {
     private struct Shot {
         let image: CGImage
         let scale: CGFloat
+        /// 拍屏时这块屏幕的全局 frame。确认时屏幕变了（拔掉、改分辨率），定格图就对不上了。
+        let frame: CGRect
     }
 
     private enum State {
@@ -31,8 +33,19 @@ final class ScreenshotController {
         onCancel: { [weak self] in self?.cancel() }
     )
 
+    private var screenObserver: NSObjectProtocol?
+
     init(notifier: Notifier) {
         self.notifier = notifier
+        // 框选中拔掉显示器或改分辨率：定格画面已经不对，直接取消。
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, case .selecting = self.state else { return }
+                self.cancel()
+            }
+        }
     }
 
     /// PrtSc 或菜单「截图贴图…」：空闲时开始，框选中再按一次取消，拍屏途中忽略。
@@ -76,7 +89,7 @@ final class ScreenshotController {
         let pinIDs = Set(pins.map { CGWindowID($0.windowNumber) })
         let keptWindows = content.windows.filter { pinIDs.contains($0.windowID) }
 
-        var requests: [(UInt32, SCContentFilter, SCStreamConfiguration, CGFloat)] = []
+        var requests: [(UInt32, SCContentFilter, SCStreamConfiguration, CGFloat, CGRect)] = []
         for screen in NSScreen.screens {
             guard let display = content.displays.first(where: { $0.displayID == screen.displayID }) else {
                 throw CaptureError(message: "显示器不可用")
@@ -88,14 +101,14 @@ final class ScreenshotController {
             config.showsCursor = false
             let filter = SCContentFilter(display: display, excludingApplications: excludedApps,
                                          exceptingWindows: keptWindows)
-            requests.append((screen.displayID, filter, config, scale))
+            requests.append((screen.displayID, filter, config, scale, screen.frame))
         }
 
         return try await withThrowingTaskGroup(of: (UInt32, Shot).self) { group in
-            for (id, filter, config, scale) in requests {
+            for (id, filter, config, scale, frame) in requests {
                 group.addTask {
                     let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-                    return (id, Shot(image: image, scale: scale))
+                    return (id, Shot(image: image, scale: scale, frame: frame))
                 }
             }
             var shots: [UInt32: Shot] = [:]
@@ -110,8 +123,12 @@ final class ScreenshotController {
     }
 
     private func confirm(_ selection: Selection) {
-        // 框选中拔掉了显示器或改了分辨率，找不到那块屏幕的定格画面：静默取消。
+        // 框选中拔掉了显示器或改了分辨率，定格画面和现在的屏幕对不上：静默取消，不做贴图。
         guard case .selecting(let shots) = state, let shot = shots[selection.displayID] else { return cancel() }
+        let current = NSScreen.screens.first { $0.displayID == selection.displayID }
+        guard ScreenshotGeometry.displayUnchanged(capturedFrame: shot.frame, capturedScale: shot.scale,
+                                                  currentFrame: current?.frame,
+                                                  currentScale: current?.backingScaleFactor) else { return cancel() }
         cancel()
         let crop = ScreenshotGeometry.cropRect(for: selection.rectInDisplay, scale: shot.scale,
                                                imageSize: CGSize(width: shot.image.width, height: shot.image.height))

@@ -14,4 +14,10 @@ public enum ScreenshotGeometry {
         let minY = px(rectInDisplay.minY, imageSize.height), maxY = px(rectInDisplay.maxY, imageSize.height)
         return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
+
+    /// 拍屏后这块屏幕有没有变：被拔掉（current 为 nil）、改了分辨率或缩放倍数，定格图就对不上了。
+    public static func displayUnchanged(capturedFrame: CGRect, capturedScale: CGFloat,
+                                        currentFrame: CGRect?, currentScale: CGFloat?) -> Bool {
+        currentFrame == capturedFrame && currentScale == capturedScale
+    }
 }
