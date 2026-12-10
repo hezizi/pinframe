@@ -168,7 +168,7 @@ func render(scale: CGFloat) -> CGImage {
     let hintFont = font(13, weight: 0)
     let muted = color(0xFFFFFF, 0.55)
     let before = line("装好后按", hintFont, muted)
-    let key = line("PrtSc", font(12, weight: 0.2), color(0xFFFFFF, 0.9), kern: 1)
+    let key = line("⌥⌘Z", font(12, weight: 0.2), color(0xFFFFFF, 0.9), kern: 1)
     let after = line("截图贴图", hintFont, muted)
     var x: CGFloat = 40
     let baseline: CGFloat = Layout.readme.y + Layout.labelOffset + 4  // 和说明文件的名字对齐
