@@ -1,0 +1,27 @@
+name: Pinframe
+options:
+  bundleIdPrefix: io.github.hezizi
+  deploymentTarget:
+    macOS: "27.0"
+packages:
+  PinframeCore:
+    path: Packages/PinframeCore
+targets:
+  Pinframe:
+    type: application
+    platform: macOS
+    sources:
+      - Pinframe
+    configFiles:
+      Debug: Config/Base.xcconfig
+      Release: Config/Base.xcconfig
+    dependencies:
+      - package: PinframeCore
+    info:
+      path: Pinframe/Info.plist
+      properties:
+        CFBundleDisplayName: 定影
+        CFBundleName: Pinframe
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSUIElement: true

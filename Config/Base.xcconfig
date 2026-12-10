@@ -1,0 +1,15 @@
+// 定影公共构建设置。团队 ID 放在不入库的 Local.xcconfig 里（参考 Local.xcconfig.example）。
+#include? "Local.xcconfig"
+
+PRODUCT_BUNDLE_IDENTIFIER = io.github.hezizi.pinframe
+PRODUCT_NAME = Pinframe
+MACOSX_DEPLOYMENT_TARGET = 27.0
+SWIFT_VERSION = 5.0
+CODE_SIGN_STYLE = Automatic
+CODE_SIGN_IDENTITY = Apple Development
+ENABLE_HARDENED_RUNTIME = NO
+ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
+
+// 版本号：发版时改这里。MARKETING_VERSION 是给人看的版本，CURRENT_PROJECT_VERSION 每次发版加 1。
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1

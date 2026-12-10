@@ -1,0 +1,2 @@
+// 复制为 Config/Local.xcconfig，填入 Xcode 个人团队的 10 位团队 ID。
+DEVELOPMENT_TEAM = XXXXXXXXXX
