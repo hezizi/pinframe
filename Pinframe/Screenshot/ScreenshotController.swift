@@ -48,7 +48,7 @@ final class ScreenshotController {
         }
     }
 
-    /// PrtSc 或菜单「截图贴图…」：空闲时开始，框选中再按一次取消，拍屏途中忽略。
+    /// ⌥⌘Z 或菜单「截图贴图…」：空闲时开始，框选中再按一次取消，拍屏途中忽略。
     func toggle() {
         switch state {
         case .selecting:

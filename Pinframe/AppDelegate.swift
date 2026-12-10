@@ -24,8 +24,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onQuit: { NSApp.terminate(nil) },
             onMessage: { notifier.post($0) }
         )
-        // PrtSc 在 Mac 上就是 F13，不带修饰键。
-        hotKey = HotKey(keyCode: UInt32(kVK_F13), modifiers: 0, id: 1) { [weak self] in
+        // ⌥⌘Z：和声影的 ⌥⌘R 用同一组修饰键。
+        hotKey = HotKey(keyCode: UInt32(kVK_ANSI_Z), modifiers: UInt32(cmdKey | optionKey), id: 1) { [weak self] in
             self?.screenshot.toggle()
         }
         if hotKey == nil {

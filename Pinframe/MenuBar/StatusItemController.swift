@@ -26,9 +26,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.delegate = self
 
         let screenshotItem = NSMenuItem(title: "截图贴图…", action: #selector(screenshotChosen), keyEquivalent: "")
-        // PrtSc 在 Mac 上就是 F13，不带修饰键。
-        screenshotItem.keyEquivalent = String(Character(UnicodeScalar(NSF13FunctionKey)!))
-        screenshotItem.keyEquivalentModifierMask = []
+        screenshotItem.keyEquivalent = "z"
+        screenshotItem.keyEquivalentModifierMask = [.option, .command]
         screenshotItem.target = self
         loginItem.target = self
         loginItem.action = #selector(loginChosen)

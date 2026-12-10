@@ -17,7 +17,7 @@ import Testing
 
 @Test func fixedMessages() {
     #expect(PinframeMessages.hotKeyUnavailable
-            == OutcomeMessage(title: "定影 · 快捷键 PrtSc（F13）被占用",
+            == OutcomeMessage(title: "定影 · 快捷键 ⌥⌘Z 被占用",
                               body: "可以从菜单栏的「截图贴图…」开始截图。", revealURL: nil))
     #expect(PinframeMessages.loginItemNeedsApproval
             == OutcomeMessage(title: "定影 · 需要允许登录时打开",
