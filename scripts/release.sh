@@ -1,7 +1,9 @@
 #!/bin/bash
 # 构建 Release 版并打包成 dist/Pinframe-<版本>.dmg，用来上传到 GitHub Releases。
 # 版本号取自 Config/Base.xcconfig 的 MARKETING_VERSION。
-# 没有 Developer ID 签名和公证，用匿名签名：别人下载后第一次打开会被系统拦下，打开方法见 DMG 里的说明和 README。
+# 用个人团队的 Apple Development 证书签名，没有 Developer ID 和公证：
+# 别人下载后第一次打开会被系统拦下，打开方法见 DMG 里的说明和 README。
+# 签名里能看到证书上的邮箱和姓名。证书不变，系统就认得是同一个应用，更新后屏幕录制权限不用重新打开。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -25,14 +27,28 @@ staging=$(mktemp -d)
 trap 'rm -rf "$staging"' EXIT
 ditto "$app" "$staging/Pinframe.app"
 
-# 去掉调试符号（里面有构建机上的源码路径），再用匿名签名替换个人团队签名（证书里有邮箱和姓名）。
-# 匿名签名每次构建都不同，用户更新后要重新打开屏幕录制权限。
+# 去掉调试符号（里面有构建机上的源码路径），strip 会让签名失效，再用构建时的同一张证书重新签名。
+# 钥匙串里可能有几张同名证书，按构建签名的叶证书 SHA-1 指定是哪一张。
 exe="$staging/Pinframe.app/Contents/MacOS/Pinframe"
+certs=$(mktemp -d "$staging/certs.XXXX")
+app_abs="$PWD/$app"
+(cd "$certs" && codesign -d --extract-certificates "$app_abs" 2>/dev/null)
+identity=$(shasum -a 1 "$certs/codesign0" | cut -d' ' -f1 | tr a-f A-F)
+rm -rf "$certs"
 strip -S -x "$exe"
-codesign --force --sign - "$staging/Pinframe.app"
+codesign --force --sign "$identity" --preserve-metadata=identifier,entitlements,requirements,flags,runtime \
+  "$staging/Pinframe.app"
 codesign --verify --strict "$staging/Pinframe.app"
-if codesign -dvv "$staging/Pinframe.app" 2>&1 | grep -q '^Authority='; then
-  echo "签名里还有证书信息" >&2
+# 先存下输出再检查：pipefail 下 grep -q 提前退出会让 codesign 收到 SIGPIPE，整条管道算失败。
+signature=$(codesign -dvv "$staging/Pinframe.app" 2>&1)
+if ! grep -q '^Authority=Apple Development:' <<<"$signature"; then
+  echo "签名不是 Apple Development 证书" >&2
+  exit 1
+fi
+# 识别条件绑在证书上而不是这次构建的内容指纹上，更新后屏幕录制权限才能保留。
+requirement=$(codesign -d -r- "$staging/Pinframe.app" 2>&1)
+if grep -q 'cdhash' <<<"$requirement"; then
+  echo "识别条件还是内容指纹" >&2
   exit 1
 fi
 if grep -aqF "$HOME" "$exe"; then
@@ -51,8 +67,11 @@ cat > "$staging/打不开时看这里.txt" <<'EOF'
 
 xattr -dr com.apple.quarantine /Applications/Pinframe.app
 
-更新到新版后，屏幕录制权限需要重新打开：
+从 1.0.2 及更早的版本更新时，屏幕录制权限需要重新打开一次，以后再更新就不用了：
 在 系统设置 → 隐私与安全性 → 屏幕录制 里，把「定影」先关掉再打开，然后退出并重新打开定影。
+如果还是一直提示要权限，在终端里运行下面这行，再按 ⌥⌘Z 重新授权：
+
+tccutil reset ScreenCapture io.github.hezizi.pinframe
 EOF
 
 # 用 dmgbuild 写 Finder 窗口布局和背景图，第一次运行时装进 build/dmgbuild-venv。
