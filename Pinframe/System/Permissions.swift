@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import PinframeCore
 
 /// 屏幕录制权限：检查，以及没有权限时的说明窗口。
 enum Permissions {
@@ -16,14 +17,13 @@ enum Permissions {
 
     @MainActor
     static func presentScreenRecordingPrompt() {
-        // 第一次只让系统弹它自己的权限提示，不再叠一个说明窗口；
-        // 之后系统不会再弹，就由定影的说明窗口引导去系统设置。
+        // 第一次只让系统弹它自己的权限提示，不再叠一个说明窗口；之后还要弹说明窗口引导去系统设置。
+        // 每次都请求系统授权：授权被清掉后（tccutil reset、更新），这样才会把定影重新加进列表。
         let defaults = UserDefaults.standard
-        if !defaults.bool(forKey: requestedKey) {
-            defaults.set(true, forKey: requestedKey)
-            CGRequestScreenCaptureAccess()
-            return
-        }
+        let steps = PermissionPrompt.steps(requestedBefore: defaults.bool(forKey: requestedKey))
+        defaults.set(true, forKey: requestedKey)
+        if steps.requestSystem { CGRequestScreenCaptureAccess() }
+        guard steps.showGuide else { return }
         NSApp.activate()
         let alert = NSAlert()
         alert.messageText = "定影需要屏幕录制权限"
