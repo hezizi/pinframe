@@ -10,6 +10,7 @@ let package = Package(
     targets: [
         .target(name: "PinframeCore"),
         .executableTarget(name: "IconGenerator", dependencies: ["PinframeCore"]),
+        .executableTarget(name: "DMGBackgroundGenerator"),
         .testTarget(name: "PinframeCoreTests", dependencies: ["PinframeCore"]),
     ],
     swiftLanguageModes: [.v5]
